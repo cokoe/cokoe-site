@@ -221,14 +221,25 @@ a{color:inherit}:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media(max-width:520px){.facts>div{grid-template-columns:minmax(0,1fr);gap:8px}.works{columns:1}}
 </style>
 <section class="band ceo" id="ceo">
-  <div class="wrap grid">
+  <div class="wrap grid person">
     <div>
       <p class="label">대표</p>
+      <h2>오은수</h2>
+      <p class="role">성우 · 기획</p>
+      <p class="lead">KBS 공채 성우로 2022년에 입사했습니다.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>지금</dt><dd>프리랜서 성우로 활동하며, COKOE의 서비스 기획을 이끌고 있습니다.</dd></div>
+    </dl>
+  </div>
+  <div class="wrap pdiv" aria-hidden="true"></div>
+  <div class="wrap grid">
+    <div>
+      <p class="label">공동대표</p>
       <h2>심규혁</h2>
       <p class="role">성우 · 작가</p>
       <p class="lead">대원방송 2기 공채 성우로 2010년 11월에 데뷔했습니다. 마이크 앞에서 보낸 시간만큼, 이 일을 하는 사람들이 더 오래 더 즐겁게 일할 수 있는 판을 고민해 왔습니다.</p>
-      <p class="motto">“업계가 살아야 나도 산다.”</p>
-      <div class="sign" role="img" aria-label="심규혁 대표 서명"></div>
+      <div class="sign" role="img" aria-label="심규혁 공동대표 서명"></div>
     </div>
     <dl class="facts">
       <div><dt>목소리 연기</dt><dd><ul class="works">
@@ -278,7 +289,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media(max-width:600px){.foot .r{margin-left:0}}
 </style>
 <footer class="foot">
-  <div class="wrap"><b aria-label="COKOE">COK<span class="mic">O<svg class="mo" viewBox="0 0 117 100" preserveAspectRatio="none" aria-hidden="true"><path d="M58.5 0 A57.5 50 0 1 1 58.4 0 Z M58.5 5.5 A39.5 44.5 0 1 0 58.6 5.5 Z" fill="currentColor" fill-rule="evenodd"/><g fill="currentColor"><rect x="37.5" y="33" width="42" height="6.5" rx="3.25"/><rect x="31.5" y="46.75" width="54" height="6.5" rx="3.25"/><rect x="37.5" y="60.5" width="42" height="6.5" rx="3.25"/></g></svg></span>E</b><span>상호 코코에 · 대표 오은수, 심규혁 · cokoe.kr</span><span class="r">© 2026 COKOE</span></div>
+  <div class="wrap"><b aria-label="COKOE">COK<span class="mic">O<svg class="mo" viewBox="0 0 117 100" preserveAspectRatio="none" aria-hidden="true"><path d="M58.5 0 A57.5 50 0 1 1 58.4 0 Z M58.5 5.5 A39.5 44.5 0 1 0 58.6 5.5 Z" fill="currentColor" fill-rule="evenodd"/><g fill="currentColor"><rect x="37.5" y="33" width="42" height="6.5" rx="3.25"/><rect x="31.5" y="46.75" width="54" height="6.5" rx="3.25"/><rect x="37.5" y="60.5" width="42" height="6.5" rx="3.25"/></g></svg></span>E</b><span>상호 코코에 · 대표 오은수 · 공동대표 심규혁 · cokoe.kr</span><span class="r">© 2026 COKOE</span></div>
 </footer>
 
 <script>
@@ -408,6 +419,9 @@ body,.top,.services,.line,.comollo{background-image:var(--leather);background-si
 .mic{position:relative;display:inline-block}
 .mic .mo{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;overflow:visible}
 .mic.ready{color:transparent}.mic.ready .mo{visibility:visible;color:var(--ink)}
+/* CEO: 두 대표 — 오은수(위), 심규혁(아래), 사이에 박음질 선 */
+.ceo .pdiv{height:4px;margin-top:clamp(40px,6vw,72px);margin-bottom:clamp(40px,6vw,72px);background:var(--ink);opacity:.35;
+ -webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2710%27%20height%3D%274%27%20viewBox%3D%270%200%2010%204%27%3E%3Cpath%20d%3D%27M1.3%202.75%20L6.7%201.25%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.7%27%20stroke-linecap%3D%27round%27/%3E%3Cpath%20d%3D%27M1.6%202.45%20L6.4%201.15%27%20stroke%3D%27%23000%27%20stroke-opacity%3D%27.35%27%20stroke-width%3D%27.5%27%20stroke-linecap%3D%27round%27/%3E%3Ccircle%20cx%3D%278.5%27%20cy%3D%272%27%20r%3D%27.5%27%20fill%3D%27%23000%27%20fill-opacity%3D%27.45%27/%3E%3C/svg%3E") 0 0/10px 4px repeat-x;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2710%27%20height%3D%274%27%20viewBox%3D%270%200%2010%204%27%3E%3Cpath%20d%3D%27M1.3%202.75%20L6.7%201.25%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.7%27%20stroke-linecap%3D%27round%27/%3E%3Cpath%20d%3D%27M1.6%202.45%20L6.4%201.15%27%20stroke%3D%27%23000%27%20stroke-opacity%3D%27.35%27%20stroke-width%3D%27.5%27%20stroke-linecap%3D%27round%27/%3E%3Ccircle%20cx%3D%278.5%27%20cy%3D%272%27%20r%3D%27.5%27%20fill%3D%27%23000%27%20fill-opacity%3D%27.45%27/%3E%3C/svg%3E") 0 0/10px 4px repeat-x}
 /* 휴대폰: 메뉴 다섯 칸을 줄 전체에 고르게 */
 @media(max-width:760px){.nav{justify-content:space-between}.nav a{padding:10px 4px;font-size:14.5px}.nav a.cta{margin-left:0;padding:9px 14px}}
 @media(max-width:380px){.nav a{font-size:13.5px;padding:10px 2px}.nav a.cta{padding:8px 11px}}
