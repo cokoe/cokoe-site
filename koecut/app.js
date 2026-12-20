@@ -83,7 +83,7 @@ function setupWave() {
     waveColor: '#5d6678',
     progressColor: '#ff8a3d',
     cursorColor: '#ffffff',
-    cursorWidth: 1,
+    cursorWidth: 2,
     barWidth: 2,
     barGap: 1,
     barRadius: 2,
@@ -133,7 +133,12 @@ function setupWave() {
     if (loop && r.id === activeId && ws.isPlaying()) r.play();
   });
 
-  ws.on('timeupdate', (t) => ($('curTime').textContent = fmt(t)));
+  ws.on('timeupdate', (t) => { $('curTime').textContent = fmt(t); placeKnob(); });
+  ws.on('scroll', placeKnob);
+  ws.on('zoom', () => requestAnimationFrame(placeKnob));
+  ws.on('redrawcomplete', placeKnob);
+  ws.on('ready', placeKnob);
+  setupScrub();
   ws.on('play', () => setPlayIcon(true));
   ws.on('pause', () => setPlayIcon(false));
   ws.on('finish', () => setPlayIcon(false));
@@ -146,6 +151,61 @@ function setupWave() {
     z.value = Math.max(0, Math.min(1000, Number(z.value) - Math.sign(e.deltaY) * 60));
     applyZoom();
   }, { passive: false });
+}
+
+// ------------------------------------------------------------------ 재생 위치 꼭지 (파형 위 띠에서 잡아 끌기)
+
+function waveGeom() {
+  const wrap = ws.getWrapper();
+  const full = wrap ? wrap.scrollWidth || wrap.clientWidth : $('waveform').clientWidth;
+  return { full: full || 1, scroll: ws.getScroll() || 0 };
+}
+
+function placeKnob() {
+  const knob = $('scrubKnob');
+  if (!ws || !media || !media.duration || !media.hasAudio) { knob.style.display = 'none'; return; }
+  const { full, scroll } = waveGeom();
+  const x = (ws.getCurrentTime() / media.duration) * full - scroll;
+  const w = $('scrubTrack').clientWidth;
+  knob.style.display = x < -2 || x > w + 2 ? 'none' : 'block';
+  knob.style.left = `${Math.max(0, Math.min(w, x))}px`;
+}
+
+function setupScrub() {
+  const track = $('scrubTrack');
+  const knob = $('scrubKnob');
+  let dragging = false;
+  const timeAt = (clientX) => {
+    const r = track.getBoundingClientRect();
+    const { full, scroll } = waveGeom();
+    const x = Math.max(0, Math.min(r.width, clientX - r.left));
+    return Math.max(0, Math.min(media.duration, ((x + scroll) / full) * media.duration));
+  };
+  const move = (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    ws.setTime(timeAt(e.clientX));
+    placeKnob();
+  };
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    knob.classList.remove('dragging');
+    try { track.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  // 띠 어디를 눌러도 그 위치로 가고, 누른 채 끌면 따라온다
+  track.addEventListener('pointerdown', (e) => {
+    if (!media || !media.hasAudio) return;
+    e.preventDefault();
+    dragging = true;
+    knob.classList.add('dragging');
+    try { track.setPointerCapture(e.pointerId); } catch (_) {}
+    ws.setTime(timeAt(e.clientX));
+    placeKnob();
+  });
+  track.addEventListener('pointermove', move);
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
 }
 
 function setPlayIcon(playing) {
@@ -821,7 +881,7 @@ function setupWebLook() {
   if (IS_TOUCH) document.body.classList.add('touch');
   $('btnOpenOut').textContent = '모두 받기';
   if (IS_TOUCH) {
-    $('hint').innerHTML = '파형 위를 손가락으로 끌어 구간을 고르거나, 재생하면서 <b>시작 표시</b>·<b>끝 표시</b>를 누르세요. 구간 목록에서 시간을 직접 고칠 수도 있어요.';
+    $('hint').innerHTML = '재생 위치는 위쪽 주황 꼭지를 잡아 끌어 옮겨요. 파형 위를 손가락으로 끌어 구간을 고르거나, 재생하면서 <b>시작 표시</b>·<b>끝 표시</b>를 누르세요. 구간 목록에서 시간을 직접 고칠 수도 있어요.';
   }
 }
 
@@ -845,4 +905,4 @@ async function init() {
 init();
 
 // 시험용: 화면 점검 때만 쓴다
-window.__koeTest = { openFile, addSegment, markIn, markOut, setActive, segs: () => segs, ws: () => ws };
+window.__koeTest = { openFile, addSegment, markIn, markOut, setActive, segs: () => segs, ws: () => ws, placeKnob };

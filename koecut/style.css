@@ -181,7 +181,48 @@ body.mac .topbar { padding-left: 88px; }
   padding: 14px 14px 10px;
 }
 .wave-wrap { position: relative; min-height: 172px; }
-#timeline { height: 22px; }
+#scrubTrack {
+  position: relative;
+  height: 26px;
+  cursor: pointer;
+  touch-action: none;
+  z-index: 3;
+}
+#scrubKnob {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 18px;
+  height: 22px;
+  margin-left: -9px;
+  cursor: grab;
+  touch-action: none;
+  display: none;
+}
+#scrubKnob::before {          /* 꼭지 모양: 위는 둥글고 아래는 뾰족한 주황 방울 */
+  content: '';
+  position: absolute;
+  left: 1px; top: 0;
+  width: 16px; height: 16px;
+  background: var(--accent);
+  border: 2px solid #fff;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  box-sizing: border-box;
+  box-shadow: 0 1px 4px rgba(0,0,0,.5);
+}
+#scrubKnob::after {           /* 꼭지에서 파형으로 이어지는 짧은 선 */
+  content: '';
+  position: absolute;
+  left: 8px; top: 16px;
+  width: 2px; height: 30px;
+  background: #fff;
+}
+#scrubKnob.dragging { cursor: grabbing; }
+#scrubKnob.dragging::before { transform: rotate(-45deg) scale(1.15); }
+body.touch #scrubKnob { width: 30px; margin-left: -15px; }
+body.touch #scrubKnob::before { left: 6px; width: 18px; height: 18px; }
+body.touch #scrubKnob::after { left: 14px; top: 18px; height: 28px; }
 #waveform { border-radius: 8px; background: #12151b; }
 .wave-loading {
   position: absolute; inset: 0;
