@@ -436,6 +436,7 @@ async function openFile(file) {
   showWork();
   hideResult();
   subsData = null;
+  burnFrame = null;
   if ($('subsResult')) { renderSubs(); subsStatus(''); }
   if (ws) ws.pause();
   clearSegments();
@@ -480,6 +481,7 @@ async function openFile(file) {
   try {
     const prep = await koe.prepare(file, info.duration);
     if (media !== info) return; // 그 사이 다른 파일을 열었음
+    info.previewUrl = prep.previewUrl;
     await ws.load(prep.previewUrl, [prep.peaks], info.duration);
     $('zoom').value = 0;
     applyZoom();
@@ -751,11 +753,11 @@ function currentJob() {
   return job;
 }
 
-async function doExport() {
+async function doExport(override) {
   if (!media || exporting || subsBusy) return;
   hideResult();
   if (ws.isPlaying()) ws.pause();
-  const job = currentJob();
+  const job = override || currentJob();
 
   // 휴대폰에서 오래 걸리거나 무거운 작업이면 먼저 컴퓨터를 권한다
   phoneAcked = false;
@@ -878,7 +880,7 @@ function bind() {
     updateTarget();
   });
 
-  $('btnExport').addEventListener('click', doExport);
+  $('btnExport').addEventListener('click', () => doExport());
   $('btnCancel').addEventListener('click', () => koe.cancel());
   $('btnOpenOut').addEventListener('click', () => koe.openFolder(outDir()));
   $('btnCoCasting').addEventListener('click', () => koe.openCoCasting(lastOutputs[0]));
@@ -1034,15 +1036,18 @@ function renderSubs() {
     t.className = 't';
     t.textContent = `${fmt(c.s)} → ${fmt(c.e)}`;
     t.title = '눌러서 이 자리 듣기';
-    t.onclick = () => { if (ws) { ws.setTime(c.at); ws.play(); } };
+    t.onclick = () => { if (ws) { ws.setTime(c.at); ws.play(); } grabFrame(c.at + 0.05); };
     const ta = document.createElement('textarea');
     ta.value = c.t;
     ta.rows = 1;
-    ta.oninput = () => { c.t = ta.value; };
+    ta.oninput = () => { c.t = ta.value; drawBurnPreview(); };
     li.append(t, ta);
     ol.appendChild(li);
   });
   $('subsResult').classList.remove('hidden');
+  syncBurnCtrls();
+  grabFrame(ws ? ws.getCurrentTime() : 0);
+  drawBurnPreview();
 }
 function toSrt(cues) {
   return cues.filter((c) => c.t.trim()).map((c, i) => `${i + 1}\n${srtTime(c.s)} --> ${srtTime(c.e)}\n${c.t.trim()}\n`).join('\n');
@@ -1073,8 +1078,74 @@ async function runSubs() {
     $('btnExport').disabled = false;
   }
 }
+// ---- 자막 넣기 설정·미리보기
+function burnStyle() {
+  const b = settings.burn || {};
+  return { pos: b.pos || 'bottom', font: b.font || 'noto', size: b.size || 'm', box: !!b.box };
+}
+let burnFrame = null;      // 미리보기용 영상 한 장
+let burnVideo = null;
+function grabFrame(t) {
+  if (!media || !media.hasVideo || !media.previewUrl) return;
+  if (!burnVideo) {
+    burnVideo = document.createElement('video');
+    burnVideo.muted = true; burnVideo.playsInline = true; burnVideo.preload = 'auto';
+    burnVideo.addEventListener('seeked', () => { burnFrame = burnVideo; drawBurnPreview(); });
+    burnVideo.addEventListener('loadeddata', () => { try { burnVideo.currentTime = burnVideo._want || 0; } catch (_) {} });
+  }
+  burnVideo._want = t;
+  if (burnVideo.src !== media.previewUrl) { burnVideo.src = media.previewUrl; burnFrame = null; }
+  else { try { burnVideo.currentTime = t; } catch (_) {} }
+}
+function previewText() {
+  if (!subsData) return '자막이 이렇게 들어가요';
+  const it = subsData[subsTab];
+  const now = ws ? ws.getCurrentTime() : 0;
+  const c = it.cues.find((x) => now >= x.at && now < x.at + (x.e - x.s)) || it.cues.find((x) => x.t.trim());
+  return c ? c.t : '자막이 이렇게 들어가요';
+}
+async function drawBurnPreview() {
+  const cv = $('burnPreview');
+  if (!cv || !koe.drawSub) return;
+  let W = 640, H = 360;
+  if (burnFrame && burnFrame.videoWidth) { const k = Math.min(640 / burnFrame.videoWidth, 640 / burnFrame.videoHeight); W = Math.round(burnFrame.videoWidth * k); H = Math.round(burnFrame.videoHeight * k); }
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const ctx = cv.getContext('2d');
+  if (burnFrame && burnFrame.videoWidth) ctx.drawImage(burnFrame, 0, 0, W, H);
+  else { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#3a4252'); g.addColorStop(1, '#1b1f27'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+  const style = burnStyle(), text = previewText();
+  await koe.loadSubFont(style, text);
+  koe.drawSub(ctx, W, H, text, style);
+}
+function syncBurnCtrls() {
+  const st = burnStyle();
+  const mark = (id, v) => document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
+  mark('burnPos', st.pos); mark('burnSize', st.size); mark('burnLook', st.box ? '1' : '0');
+  $('burnFont').value = st.font;
+  $('burnBox').classList.toggle('hidden', !(media && media.hasVideo));
+}
+function setBurn(k, v) {
+  settings.burn = { ...burnStyle(), [k]: v };
+  koe.setSettings(settings);
+  syncBurnCtrls();
+  drawBurnPreview();
+}
+function burnExport() {
+  if (!subsData || !media || !media.hasVideo) return;
+  const job = currentJob();
+  job.kind = 'video';
+  if (!['mp4', 'mov'].includes(job.video.format)) { toast('자막 넣기는 MP4나 MOV로만 돼요. 위에서 형식을 바꿔 주세요.'); return; }
+  job.burn = { style: burnStyle(), items: subsData.map((it) => ({ stem: it.stem, cues: it.cues })) };
+  doExport(job);
+}
+
 function setupSubs() {
   if (!IS_WEB || !koe.subs) return;
+  document.querySelectorAll('#burnPos button').forEach((b) => b.addEventListener('click', () => setBurn('pos', b.dataset.v)));
+  document.querySelectorAll('#burnSize button').forEach((b) => b.addEventListener('click', () => setBurn('size', b.dataset.v)));
+  document.querySelectorAll('#burnLook button').forEach((b) => b.addEventListener('click', () => setBurn('box', b.dataset.v === '1')));
+  $('burnFont').addEventListener('change', () => setBurn('font', $('burnFont').value));
+  $('btnBurn').addEventListener('click', burnExport);
   koe.subs.prepare();
   koe.subs.onUser((u) => { subsUser = u; renderSubsUser(); });
   $('btnSubs').addEventListener('click', () => {

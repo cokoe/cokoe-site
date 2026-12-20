@@ -518,3 +518,13 @@ body.web .subs.web-only { display: block; }
 .subs-list textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 34px; font: inherit; font-size: 14px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 6px; padding: 5px 6px; }
 .subs-list textarea:focus { border-color: var(--line); outline: none; background: rgba(255,255,255,.03); }
 @media (max-width: 720px) { .subs-list li { grid-template-columns: 1fr; gap: 2px; } .subs-list .t { padding-top: 0; } }
+
+/* 자막 넣기 */
+.burn { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.burn h4 { margin: 0 0 8px; font-size: 14px; }
+.burn-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.burn-row .lbl { flex: 0 0 34px; font-size: 13px; color: var(--muted); }
+.burn-row select { flex: 1; }
+#burnPreview { display: block; width: 100%; height: auto; margin: 12px 0 10px; border-radius: 10px; background: #000; border: 1px solid var(--line); }
+.burn .seg-ctrl { display: flex; }
+.burn .seg-ctrl button { flex: 1; }

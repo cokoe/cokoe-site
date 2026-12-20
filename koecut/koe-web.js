@@ -160,10 +160,105 @@ function chipEligible(job, it) {
   return chipOk === true && job.kind === 'video' && ['mp4', 'mov'].includes(job.video.format) && !it.joined && core.needsReencode(job, it);
 }
 
-async function chipConvert(job, it, len, report) {
+// ---- 자막을 화면에 그려 넣기 (2026-12-21)
+// 글꼴은 모두 무료(OFL) 구글 글꼴이고 fonts/ 폴더에 들어 있다 (fonts.css)
+const SUB_FONTS = {
+  noto: { family: "'Noto Sans KR'", weight: 700 },
+  blackhan: { family: "'Black Han Sans'", weight: 400 },
+  dohyeon: { family: "'Do Hyeon'", weight: 400 },
+  jua: { family: "'Jua'", weight: 400 },
+  gowun: { family: "'Gowun Dodum'", weight: 400 },
+  pen: { family: "'Nanum Pen Script'", weight: 400 },
+  myeongjo: { family: "'Nanum Myeongjo'", weight: 800 },
+};
+const SUB_SIZES = { s: 0.05, m: 0.065, l: 0.082 };
+
+function subFont(style, px) {
+  const f = SUB_FONTS[style.font] || SUB_FONTS.noto;
+  return `${f.weight} ${px}px ${f.family}, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif`;
+}
+async function loadSubFont(style, text) {
+  try { await document.fonts.load(subFont(style, 48), text || '가나다ABC'); } catch (_) {}
+}
+// 한 줄이 너무 길면 띄어쓰기 기준으로 나눈다 (띄어쓰기가 없으면 글자 단위)
+function wrapLines(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).split(/\n/)) {
+    const words = para.split(/(\s+)/);
+    let line = '';
+    for (const w of words) {
+      const test = line + w;
+      if (line && ctx.measureText(test.trim()).width > maxW) {
+        out.push(line.trim());
+        line = w.trimStart();
+        while (ctx.measureText(line).width > maxW && line.length > 1) {
+          let k = line.length;
+          while (k > 1 && ctx.measureText(line.slice(0, k)).width > maxW) k--;
+          out.push(line.slice(0, k));
+          line = line.slice(k);
+        }
+      } else line = test;
+    }
+    if (line.trim()) out.push(line.trim());
+  }
+  return out;
+}
+// 화면 한 장에 자막을 그린다 (미리보기와 내보내기가 함께 쓴다)
+function drawSub(ctx, W, H, text, style) {
+  if (!text) return;
+  const px = Math.max(12, Math.round(Math.min(W, H) * (SUB_SIZES[style.size] || SUB_SIZES.m)));
+  ctx.save();
+  ctx.font = subFont(style, px);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const lines = wrapLines(ctx, text, W * 0.88);
+  const lh = px * 1.28;
+  const block = lh * lines.length;
+  const margin = H * 0.07;
+  let y0 = style.pos === 'top' ? margin + lh / 2 : style.pos === 'middle' ? H / 2 - block / 2 + lh / 2 : H - margin - block + lh / 2;
+  if (style.box) {
+    const wMax = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    const pad = px * 0.35;
+    const x = W / 2 - wMax / 2 - pad, y = y0 - lh / 2 - pad * 0.4;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, wMax + pad * 2, block + pad * 0.8, px * 0.25); else ctx.rect(x, y, wMax + pad * 2, block + pad * 0.8);
+    ctx.fill();
+  }
+  lines.forEach((l, i) => {
+    const y = y0 + i * lh;
+    if (!style.box) {
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, px * 0.16);
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.strokeText(l, W / 2, y);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillText(l, W / 2, y);
+  });
+  ctx.restore();
+}
+function makeBurner(cues, style, segStart) {
+  let canvas = null, ctx = null, offset = null;
+  const list = cues.filter((c) => c.t && c.t.trim()).sort((a, b) => a.s - b.s);
+  return (sample) => {
+    const W = sample.displayWidth, H = sample.displayHeight;
+    if (!canvas || canvas.width !== W || canvas.height !== H) { canvas = new OffscreenCanvas(W, H); ctx = canvas.getContext('2d'); }
+    // 잘라 낸 구간이면 시각이 원본 기준으로 올 수도 있어 첫 장면으로 맞춘다
+    if (offset === null) offset = segStart > 0.5 && sample.timestamp >= segStart - 0.25 ? segStart : 0;
+    const t = sample.timestamp - offset + 0.001;
+    ctx.clearRect(0, 0, W, H);
+    sample.drawWithFit(ctx, { fit: 'fill' });
+    const c = list.find((x) => t >= x.s && t < x.e);
+    if (c) drawSub(ctx, W, H, c.t, style);
+    return canvas;
+  };
+}
+
+async function chipConvert(job, it, len, report, opt = {}) {
   const t0 = performance.now();
   const M = await mediabunny();
-  const input = new M.Input({ source: new M.BlobSource(current.file), formats: M.ALL_FORMATS });
+  const input = new M.Input({ source: new M.BlobSource(opt.source || current.file), formats: M.ALL_FORMATS });
   const vt = await input.getPrimaryVideoTrack();
   if (!vt) throw new Error('영상 트랙 없음');
   const at = await input.getPrimaryAudioTrack();
@@ -188,7 +283,11 @@ async function chipConvert(job, it, len, report) {
   });
   const conv = await M.Conversion.init({
     input, output, tracks: 'primary', showWarnings: false,
-    video: { codec: 'avc', bitrate: vbps, forceTranscode: true, keyFrameInterval: 2, ...(size ? { width: size.w, height: size.h, fit: 'fill' } : {}) },
+    video: {
+      codec: 'avc', bitrate: vbps, forceTranscode: true, keyFrameInterval: 2,
+      ...(size ? { width: size.w, height: size.h, fit: 'fill' } : {}),
+      ...(opt.burn ? { process: makeBurner(opt.burn.cues, opt.burn.style, it.whole ? 0 : it.start), processedWidth: size ? size.w : dw, processedHeight: size ? size.h : dh } : {}),
+    },
     // 원본 소리가 이미 AAC면 다시 만들지 않고 그대로 옮긴다 (음질 그대로, 더 빠름)
     audio: at && at.codec === 'aac' ? { codec: 'aac' } : { codec: 'aac', bitrate: abps },
     ...(it.whole ? {} : { trim: { start: it.start, end: it.end } }),
@@ -498,7 +597,25 @@ async function exportJob(job) {
       let reencode = core.needsReencode(job, it);
       if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
       let data = null;
-      if (chipEligible(job, it)) {
+      const burn = job.burn && job.kind === 'video' ? job.burn.items[idx] : null;
+      if (burn) {
+        if (chipOk !== true || !['mp4', 'mov'].includes(job.video.format)) {
+          return { ok: false, message: "자막 넣기는 MP4·MOV로, 최신 크롬·사파리에서만 할 수 있어요." };
+        }
+        if (burn.stem !== core.outName(job, base, it)) {
+          return { ok: false, message: '자막을 만든 뒤 구간이 바뀌었어요. 자막을 다시 만들어 주세요.' };
+        }
+        await loadSubFont(job.burn.style, burn.cues.map((c) => c.t).join(''));
+      }
+      if (burn && !it.joined) {
+        try {
+          data = await chipConvert(job, it, len, report, { burn: { cues: burn.cues, style: job.burn.style } });
+          usedChip = true;
+        } catch (e) {
+          if (chipCancelled || (e && e.name === 'ConversionCanceledError')) { const c = new Error('취소했어요.'); c.cancelled = true; throw c; }
+          return { ok: false, message: '자막을 넣지 못했어요.', detail: String((e && e.message) || e) };
+        }
+      } else if (chipEligible(job, it)) {
         try {
           data = await chipConvert(job, it, len, report);
           usedChip = true;
@@ -522,6 +639,17 @@ async function exportJob(job) {
           return { ok: false, message: '변환 중 문제가 생겼어요.', detail: r.log.split('\n').filter(Boolean).slice(-6).join('\n') };
         }
         data = await readOut(out);
+        // 이어 붙인 파일에 자막 넣기: 만든 파일 위에 한 번 더 칩으로 그려 넣는다
+        if (burn) {
+          try {
+            const half = (v) => report(0.5 + v * 0.5);
+            data = await chipConvert({ ...job, size: data.length, duration: len, video: { ...job.video, mode: job.video.mode === 'compress' ? 'compress' : 'reencode' } }, { whole: true, start: 0, end: len }, len, half,
+              { source: new Blob([data], { type: mime }), burn: { cues: burn.cues, style: job.burn.style } });
+          } catch (e) {
+            if (chipCancelled || (e && e.name === 'ConversionCanceledError')) { const c = new Error('취소했어요.'); c.cancelled = true; throw c; }
+            return { ok: false, message: '자막을 넣지 못했어요.', detail: String((e && e.message) || e) };
+          }
+        }
       }
       const stem = core.outName(job, base, it);
       let name = `${stem}.${ext}`;
@@ -568,6 +696,7 @@ window.koe = {
   isTouch,
   // 이 작업을 칩으로 할 수 있는지 (휴대폰에서 '오래 걸림' 판단에 씀)
   hasChip: () => chipOk === true,
+  drawSub, loadSubFont,
   subs: {
     prepare: () => firebase().then(() => true).catch(() => false),   // 파일을 열 때 미리 불러 둔다
     onUser: (fn) => { authListeners.add(fn); if (fb) fn(fb.auth.currentUser ? { email: fb.auth.currentUser.email } : null); return () => authListeners.delete(fn); },

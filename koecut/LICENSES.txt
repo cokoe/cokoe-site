@@ -17,4 +17,8 @@ KoeCut 웹앱이 함께 쓰는 공개 프로그램 (Open-source notices)
    - 고치지 않은 원본을 그대로 쓴다. 라이선스 전문: vendor/mediabunny/LICENSE
    - 소스: https://github.com/Vanilagy/mediabunny
 
+5. 자막 글꼴 — SIL Open Font License 1.1 (무료, 상업적 사용 가능)
+   본고딕(Noto Sans KR) · 검은고딕(Black Han Sans) · 도현(Do Hyeon) · 주아(Jua) · 고운돋움(Gowun Dodum) · 나눔손글씨 펜(Nanum Pen Script) · 나눔명조(Nanum Myeongjo)
+   - 구글 폰트를 Fontsource 묶음으로 받아 고치지 않고 쓴다. 라이선스 전문: fonts/<글꼴>/LICENSE
+
 © 2026 COKOE
