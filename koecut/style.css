@@ -183,46 +183,37 @@ body.mac .topbar { padding-left: 88px; }
 .wave-wrap { position: relative; min-height: 172px; }
 #scrubTrack {
   position: relative;
-  height: 26px;
+  height: 34px;
   cursor: pointer;
   touch-action: none;
   z-index: 3;
 }
-#scrubKnob {
+#scrubKnob {                  /* 재생 위치 꼭지: 꼬몰로 얼굴 */
   position: absolute;
-  top: 2px;
+  top: 3px;
   left: 0;
-  width: 18px;
-  height: 22px;
-  margin-left: -9px;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
   cursor: grab;
   touch-action: none;
   display: none;
+  background: url(knob-face.png) center / contain no-repeat;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px rgba(0,0,0,.55);
+  transition: transform .08s;
 }
-#scrubKnob::before {          /* 꼭지 모양: 위는 둥글고 아래는 뾰족한 주황 방울 */
+#scrubKnob::after {           /* 꼭지에서 파형으로 이어지는 선 */
   content: '';
   position: absolute;
-  left: 1px; top: 0;
-  width: 16px; height: 16px;
-  background: var(--accent);
-  border: 2px solid #fff;
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  box-sizing: border-box;
-  box-shadow: 0 1px 4px rgba(0,0,0,.5);
-}
-#scrubKnob::after {           /* 꼭지에서 파형으로 이어지는 짧은 선 */
-  content: '';
-  position: absolute;
-  left: 8px; top: 16px;
-  width: 2px; height: 30px;
+  left: 12px; top: 26px;
+  width: 2px; height: 26px;
   background: #fff;
 }
-#scrubKnob.dragging { cursor: grabbing; }
-#scrubKnob.dragging::before { transform: rotate(-45deg) scale(1.15); }
-body.touch #scrubKnob { width: 30px; margin-left: -15px; }
-body.touch #scrubKnob::before { left: 6px; width: 18px; height: 18px; }
-body.touch #scrubKnob::after { left: 14px; top: 18px; height: 28px; }
+#scrubKnob.dragging { cursor: grabbing; transform: scale(1.15); }
+body.touch #scrubTrack { height: 42px; }
+body.touch #scrubKnob { top: 3px; width: 34px; height: 34px; margin-left: -17px; }
+body.touch #scrubKnob::after { left: 16px; top: 34px; height: 26px; }
 #waveform { border-radius: 8px; background: #12151b; }
 .wave-loading {
   position: absolute; inset: 0;
