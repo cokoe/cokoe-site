@@ -374,6 +374,19 @@ async function subsFetch(body, query) {
   return j;
 }
 
+// 예전 서버가 보낸 조각난 낱말(▁홈 페 이 지 를)도 화면에서 바로잡는다
+function cleanPieces(t) {
+  t = String(t || '');
+  if (!t.includes('\u2581')) return t;
+  let out = '';
+  for (const tok of t.split(/\s+/)) {
+    if (!tok) continue;
+    if (tok.startsWith('\u2581') || !out) out += (out ? ' ' : '') + tok.replace(/\u2581/g, '');
+    else out += tok.replace(/\u2581/g, '');
+  }
+  return out.trim();
+}
+
 async function subsLeft() {
   const j = await subsFetch(null, { check: 1 });
   return j.leftSec;
@@ -409,7 +422,7 @@ async function makeSubs(job, lang, onStatus) {
       onStatus && onStatus(`받아쓰는 중… (${done + 1}/${parts.length}) · ${fmtLen(len)}짜리 소리는 보통 ${fmtLen(Math.max(10, len * 0.4))}쯤 걸려요`);
       const j = await subsFetch(flac, { lang });
       leftSec = j.leftSec;
-      for (const c of j.cues || []) cues.push({ s: c.s + offset, e: c.e + offset, t: c.t, at: p.start + c.s });
+      for (const c of j.cues || []) cues.push({ s: c.s + offset, e: c.e + offset, t: cleanPieces(c.t), at: p.start + c.s });
       offset += len;
       done++;
     }
