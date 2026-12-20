@@ -698,8 +698,18 @@ function bind() {
     dragDepth = 0;
     $('dragCover').classList.add('hidden');
     const f = e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f) return;
-    openFile(koe.pathForFile(f));
+    if (!f) {
+      toast('파일만 끌어다 놓을 수 있어요');
+      return;
+    }
+    let p = '';
+    try { p = koe.pathForFile(f); } catch (_) {}
+    if (!p) {
+      // 사진 앱·브라우저에서 끌어온 것처럼 실제 파일 위치가 없는 경우
+      toast("이 파일은 끌어다 놓을 수 없어요. '파일 고르기'로 열어 주세요");
+      return;
+    }
+    openFile(p);
   });
 
   // 단축키

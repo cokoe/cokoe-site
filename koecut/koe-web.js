@@ -264,7 +264,7 @@ async function exportJob(job) {
         message:
           `웹앱에서는 영상을 '어디서나 열리게 다시 만들기'를 ${fmtLen(LIMITS.maxReencodeSeconds)}까지만 할 수 있어요. (지금 ${fmtLen(reLen)})\n` +
           '영상 구간을 자를 때도 이 방식으로 만들어져요. 구간을 짧게 나누거나, 긴 영상은 KoeCut 설치 프로그램을 써 주세요.\n' +
-          "'확장자만 바꾸기'와 소리만 뽑기는 길이 제한이 없어요.",
+          "'파일형식만 바꾸기'와 소리만 뽑기는 길이 제한이 없어요.",
       };
     }
     const p = await ensureMounted();
@@ -283,14 +283,14 @@ async function exportJob(job) {
       const len = Math.max(0.01, it.end - it.start);
       const report = (v) => emit('export', { index: idx, count: items.length, item: v, overall: (doneLen + v * len) / totalLen });
       let reencode = core.needsReencode(job, it);
-      if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('확장자만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
+      if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
       const out = `/out_${idx}.${ext}`;
       let r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
       if (r.code !== 0 && job.kind === 'video' && !reencode) {
         if (len > LIMITS.maxReencodeSeconds) {
-          return { ok: false, message: "확장자만 바꿔서는 열리지 않는 파일이라 '어디서나 열리게 다시 만들기'가 필요한데, 1분이 넘는 영상은 웹앱에서 할 수 없어요. KoeCut 설치 프로그램을 써 주세요." };
+          return { ok: false, message: "파일형식만 바꿔서는 열리지 않는 파일이라 '어디서나 열리게 다시 만들기'가 필요한데, 1분이 넘는 영상은 웹앱에서 할 수 없어요. KoeCut 설치 프로그램을 써 주세요." };
         }
-        notes.push('확장자만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
+        notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
         reencode = true;
         r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
       }
