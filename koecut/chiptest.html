@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>KoeCut 휴대폰 영상 칩 시험</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #15171c; color: #eef0f4; font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 18px 60px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h1 b { color: #ff8a3d; }
+  p.lead { color: #aab0bc; margin: 0 0 20px; font-size: 15px; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 14px; padding: 16px; width: 100%; background: #ff8a3d; color: #1a1206; cursor: pointer; }
+  button.sub { background: #262a33; color: #eef0f4; margin-top: 10px; }
+  button:disabled { opacity: .5; }
+  .card { background: #1d2028; border-radius: 16px; padding: 14px 16px; margin-top: 14px; }
+  .row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #2a2e38; font-size: 15px; }
+  .row:last-child { border-bottom: 0; }
+  .row span:last-child { text-align: right; font-weight: 700; }
+  .ok { color: #8fd694; } .no { color: #ff7a7a; } .mid { color: #ffc35c; }
+  .status { margin-top: 14px; color: #aab0bc; font-size: 14px; min-height: 1.5em; }
+  .verdict { font-size: 17px; font-weight: 700; white-space: pre-line; }
+  canvas { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>KoeCut <b>휴대폰 영상 칩</b> 시험</h1>
+  <p class="lead">이 휴대폰에서 영상 전용 칩을 브라우저가 빌려 쓸 수 있는지, 얼마나 빠른지 재요. 파일은 쓰지 않고 시험용 화면을 만들어 재요. 30초~1분쯤 걸리니 화면을 켠 채 기다려 주세요.</p>
+  <button id="go">시험 시작</button>
+  <div class="status" id="status"></div>
+  <div class="card" id="verdictCard" hidden><div class="verdict" id="verdict"></div></div>
+  <div class="card" id="support" hidden></div>
+  <div class="card" id="speed" hidden></div>
+  <button class="sub" id="copy" hidden>결과 복사 (대화창에 붙여 넣어 주세요)</button>
+  <canvas id="cv"></canvas>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const report = { 기기: navigator.userAgent };
+const say = (t) => { $('status').textContent = t; };
+
+function row(card, name, val, cls) {
+  const r = document.createElement('div');
+  r.className = 'row';
+  r.innerHTML = `<span>${name}</span><span class="${cls || ''}">${val}</span>`;
+  $(card).appendChild(r);
+  $(card).hidden = false;
+}
+
+async function supportVideo(type, config) {
+  try {
+    const C = type === 'enc' ? window.VideoEncoder : window.VideoDecoder;
+    if (!C) return false;
+    const r = await C.isConfigSupported(config);
+    return !!r.supported;
+  } catch (_) { return false; }
+}
+async function supportAudio(config) {
+  try {
+    if (!window.AudioEncoder) return false;
+    const r = await AudioEncoder.isConfigSupported(config);
+    return !!r.supported;
+  } catch (_) { return false; }
+}
+
+// 시험 화면을 만들어 칩으로 압축해 보고, 1초에 몇 장(fps)을 처리하는지 잰다
+async function bench(w, h, frames, accel) {
+  const cv = $('cv');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  let out = 0, err = null;
+  const enc = new VideoEncoder({ output: () => { out++; }, error: (e) => { err = e; } });
+  enc.configure({ codec: w * h > 1280 * 720 ? 'avc1.640028' : 'avc1.64001f', width: w, height: h, bitrate: w * h > 1280 * 720 ? 4_000_000 : 2_500_000, framerate: 30, hardwareAcceleration: accel, latencyMode: 'quality', avc: { format: 'avc' } });
+  const t0 = performance.now();
+  for (let i = 0; i < frames; i++) {
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, `hsl(${(i * 3) % 360},70%,45%)`);
+    g.addColorStop(1, `hsl(${(i * 3 + 180) % 360},70%,35%)`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#fff'; ctx.font = `${Math.round(h / 8)}px sans-serif`;
+    ctx.fillText('KoeCut ' + i, (i * 7) % w, h / 2);
+    for (let k = 0; k < 40; k++) { ctx.fillStyle = `rgba(${(k * 37 + i) % 255},${(k * 91) % 255},${(i * 5) % 255},.6)`; ctx.fillRect((k * 97 + i * 13) % w, (k * 53 + i * 9) % h, w / 12, h / 12); }
+    const f = new VideoFrame(cv, { timestamp: Math.round((i * 1e6) / 30) });
+    enc.encode(f, { keyFrame: i % 60 === 0 });
+    f.close();
+    while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 1));
+    if (err) break;
+    if (i % 30 === 0) say(`${w}×${h} 재는 중… ${Math.round((i / frames) * 100)}%`);
+  }
+  await enc.flush();
+  enc.close();
+  if (err) throw err;
+  const sec = (performance.now() - t0) / 1000;
+  return { fps: frames / sec, out };
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  for (const id of ['support', 'speed']) $(id).innerHTML = '';
+  say('지원 여부를 확인하는 중…');
+
+  const hasVE = 'VideoEncoder' in window, hasVD = 'VideoDecoder' in window;
+  row('support', '영상 칩 사용 기능(WebCodecs)', hasVE && hasVD ? '있음' : '없음', hasVE && hasVD ? 'ok' : 'no');
+  report['WebCodecs'] = { VideoEncoder: hasVE, VideoDecoder: hasVD, AudioEncoder: 'AudioEncoder' in window, AudioDecoder: 'AudioDecoder' in window };
+
+  const checks = [
+    ['H.264 만들기 720p (칩)', 'enc', { codec: 'avc1.64001f', width: 1280, height: 720, bitrate: 2_500_000, framerate: 30, hardwareAcceleration: 'prefer-hardware' }],
+    ['H.264 만들기 1080p (칩)', 'enc', { codec: 'avc1.640028', width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30, hardwareAcceleration: 'prefer-hardware' }],
+    ['H.264 만들기 720p (칩이 아니어도)', 'enc', { codec: 'avc1.64001f', width: 1280, height: 720, bitrate: 2_500_000, framerate: 30 }],
+    ['H.264 읽기 1080p (칩)', 'dec', { codec: 'avc1.640028', codedWidth: 1920, codedHeight: 1080, hardwareAcceleration: 'prefer-hardware' }],
+    ['HEVC 읽기 (아이폰 기본 촬영 형식)', 'dec', { codec: 'hvc1.1.6.L123.B0', codedWidth: 1920, codedHeight: 1080, hardwareAcceleration: 'prefer-hardware' }],
+    ['HEVC 읽기 4K', 'dec', { codec: 'hvc1.2.4.L153.B0', codedWidth: 3840, codedHeight: 2160 }],
+  ];
+  for (const [name, type, cfg] of checks) {
+    const ok = await supportVideo(type, cfg);
+    report[name] = ok;
+    row('support', name, ok ? '됨' : '안 됨', ok ? 'ok' : 'no');
+  }
+  for (const [name, cfg] of [
+    ['소리 AAC 만들기', { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }],
+    ['소리 Opus 만들기', { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }],
+  ]) {
+    const ok = await supportAudio(cfg);
+    report[name] = ok;
+    row('support', name, ok ? '됨' : '안 됨', ok ? 'ok' : 'mid');
+  }
+
+  let v720 = null, v1080 = null;
+  const hw = !!report['H.264 만들기 720p (칩)'];
+  const accel = hw ? 'prefer-hardware' : 'no-preference';
+  report['속도 잰 방식'] = hw ? '칩' : '칩 아님';
+  if (hasVE && (hw || report['H.264 만들기 720p (칩이 아니어도)'])) {
+    try {
+      const a = await bench(1280, 720, 300, accel);
+      v720 = a.fps;
+      report['720p 속도(fps)'] = Math.round(a.fps);
+      row('speed', '720p 만들기 빠르기', `초당 ${Math.round(a.fps)}장 (실제 시간의 ${(a.fps / 30).toFixed(1)}배)`, a.fps >= 30 ? 'ok' : a.fps >= 12 ? 'mid' : 'no');
+    } catch (e) { report['720p 오류'] = String(e && e.message); row('speed', '720p 만들기', '실패', 'no'); }
+    if (report['H.264 만들기 1080p (칩)'] || !hw) {
+      try {
+        const b = await bench(1920, 1080, 180, accel);
+        v1080 = b.fps;
+        report['1080p 속도(fps)'] = Math.round(b.fps);
+        row('speed', '1080p 만들기 빠르기', `초당 ${Math.round(b.fps)}장 (실제 시간의 ${(b.fps / 30).toFixed(1)}배)`, b.fps >= 30 ? 'ok' : b.fps >= 12 ? 'mid' : 'no');
+      } catch (e) { report['1080p 오류'] = String(e && e.message); row('speed', '1080p 만들기', '실패', 'no'); }
+    }
+  }
+
+  // 판정: 지금 엔진은 휴대폰에서 대략 실제 시간의 0.2~0.3배
+  let v;
+  if (!hasVE) v = '이 브라우저는 영상 칩을 빌려 쓰는 기능이 없어요.\n지금 방식(느린 엔진)으로만 할 수 있어요.';
+  else if (v720 == null) v = '기능은 있는데 영상 만들기가 안 돼요.\n지금 방식으로 넘어가야 해요.';
+  else {
+    const x = v720 / 30;
+    const now = 0.25;
+    v = (hw ? '' : '칩은 못 쓰지만 브라우저 자체 방식으로 잰 값이에요.\n') + `720p 영상을 실제 시간의 ${x.toFixed(1)}배 빠르기로 만들 수 있어요.\n지금 KoeCut 엔진(휴대폰에서 약 ${now}배)보다 약 ${Math.max(1, Math.round(x / now))}배 빨라요.` +
+      `\n→ 1분짜리 영상을 줄이는 데 약 ${Math.max(5, Math.round(60 / x))}초.`;
+  }
+  report['판정'] = v.replace(/\n/g, ' ');
+  $('verdict').textContent = v;
+  $('verdictCard').hidden = false;
+  say('끝났어요. 아래 \'결과 복사\'를 눌러 대화창에 붙여 넣어 주세요.');
+  $('copy').hidden = false;
+  $('go').disabled = false;
+  $('go').textContent = '다시 재기';
+};
+
+$('copy').onclick = async () => {
+  const text = 'KoeCut 칩 시험 결과\n' + Object.entries(report).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = '복사했어요! 대화창에 붙여 넣어 주세요'; }
+  catch (_) { prompt('아래 글을 길게 눌러 복사해 주세요', text); }
+};
+</script>
+</body>
+</html>
