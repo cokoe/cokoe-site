@@ -308,6 +308,7 @@ input[type=text].bad { border-color: var(--danger); }
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 14px; }
 .opts label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .opts select { width: 100%; }
+.opts label.wide { grid-column: 1 / -1; }
 .note { color: var(--muted); font-size: 12px; margin: 0; grid-column: 1 / -1; }
 
 .target {
