@@ -881,7 +881,7 @@ function setupWebLook() {
   if (IS_TOUCH) document.body.classList.add('touch');
   $('btnOpenOut').textContent = '모두 받기';
   if (IS_TOUCH) {
-    $('hint').innerHTML = '재생 위치는 위쪽 꼬몰로 꼭지를 잡아 끌어 옮겨요. 파형 위를 손가락으로 끌어 구간을 고르거나, 재생하면서 <b>시작 표시</b>·<b>끝 표시</b>를 누르세요. 구간 목록에서 시간을 직접 고칠 수도 있어요.';
+    $('hint').innerHTML = '재생 위치는 위쪽 꼬몰로 얼굴을 잡아 끌어 옮겨요. 파형 위를 손가락으로 끌어 구간을 고르거나, 재생하면서 <b>시작 표시</b>·<b>끝 표시</b>를 누르세요. 구간 목록에서 시간을 직접 고칠 수도 있어요.';
   }
 }
 
