@@ -1,0 +1,347 @@
+// KoeCut 웹앱 연결부 — 설치 프로그램의 본체(main.js)가 하던 일을 브라우저 안에서 한다.
+// 화면(app.js)은 설치 프로그램과 똑같은 것을 쓰고, window.koe 의 속만 바꿔 끼운다.
+import { FFmpeg } from './vendor/ffmpeg/index.js';
+
+const core = window.KoeCore;
+const LIMITS = core.WEB_LIMITS;
+const SETTINGS_KEY = 'koecut-settings-v1';
+const CO_CASTING_URL = 'https://casting.cokoe.kr';
+const PEAKS_PER_SEC = 200;
+const PEAK_RATE = 8000;
+const PLAYABLE_EXT = ['mp4', 'm4a', 'm4v', 'mov', 'mp3', 'wav', 'aac'];
+const PLAYABLE_AUDIO = ['aac', 'mp3', 'alac', 'pcm_s16le', 'pcm_s24le', 'pcm_f32le', 'pcm_s16be', 'pcm_s24be'];
+
+const isTouch = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch');
+
+// ------------------------------------------------------------------ 작은 도구들
+
+const listeners = { prepare: new Set(), export: new Set(), status: new Set(), menu: new Set() };
+const emit = (k, v) => listeners[k].forEach((fn) => fn(v));
+const listen = (k, fn) => { listeners[k].add(fn); return () => listeners[k].delete(fn); };
+
+function mb(bytes) {
+  return Math.round(bytes / 1024 / 1024);
+}
+
+function fmtLen(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return m ? (s ? `${m}분 ${s}초` : `${m}분`) : `${s}초`;
+}
+
+// ------------------------------------------------------------------ 변환 엔진
+
+let ffmpeg = null;
+let loading = null;
+let logBuf = null;
+let progressFn = null;
+let current = null;   // { id, file, mountDir, path }
+let mountCount = 0;
+const files = new Map(); // id -> File
+let fileSeq = 0;
+
+async function engine() {
+  if (ffmpeg && ffmpeg.loaded) return ffmpeg;
+  if (loading) return loading;
+  loading = (async () => {
+    emit('status', '변환 엔진을 준비하는 중… (처음 한 번은 30MB쯤 받아요)');
+    const f = new FFmpeg();
+    f.on('log', ({ message }) => {
+      if (logBuf) {
+        logBuf.push(message);
+        if (logBuf.length > 4000) logBuf.splice(0, 2000);
+      }
+    });
+    f.on('progress', ({ time }) => {
+      if (progressFn && typeof time === 'number' && time >= 0) progressFn(time / 1e6);
+    });
+    const base = new URL('./vendor/ffmpeg-core/', location.href).href;
+    await f.load({ coreURL: base + 'ffmpeg-core.js', wasmURL: base + 'ffmpeg-core.wasm' });
+    ffmpeg = f;
+    current = current ? { ...current, mountDir: null, path: null } : null; // 엔진을 새로 띄우면 다시 연결해야 한다
+    return f;
+  })();
+  try {
+    return await loading;
+  } finally {
+    loading = null;
+  }
+}
+
+// 고른 파일을 엔진에서 읽을 수 있게 연결한다 (파일을 통째로 복사하지 않고 필요한 만큼만 읽음)
+async function ensureMounted() {
+  const f = await engine();
+  if (current && current.path) return current.path;
+  const dir = `/in${++mountCount}`;
+  await f.createDir(dir);
+  await f.mount('WORKERFS', { files: [current.file] }, dir);
+  current.mountDir = dir;
+  current.path = `${dir}/${current.file.name}`;
+  return current.path;
+}
+
+async function unmountCurrent() {
+  if (!current || !current.mountDir || !ffmpeg) return;
+  try { await ffmpeg.unmount(current.mountDir); } catch (_) {}
+  try { await ffmpeg.deleteDir(current.mountDir); } catch (_) {}
+}
+
+async function run(args, { totalSeconds = 0, onProgress } = {}) {
+  const f = await engine();
+  logBuf = [];
+  progressFn = (sec) => onProgress && totalSeconds > 0 && onProgress(Math.max(0, Math.min(1, sec / totalSeconds)));
+  let code;
+  try {
+    code = await f.exec(args);
+  } catch (e) {
+    const err = new Error(/terminate/i.test(String(e && e.message)) ? '취소했어요.' : '변환 중 문제가 생겼어요.');
+    err.cancelled = /terminate/i.test(String(e && e.message));
+    throw err;
+  } finally {
+    progressFn = null;
+  }
+  const log = logBuf.join('\n');
+  logBuf = null;
+  return { code, log };
+}
+
+async function readOut(path) {
+  const data = await ffmpeg.readFile(path);
+  try { await ffmpeg.deleteFile(path); } catch (_) {}
+  return data;
+}
+
+// ------------------------------------------------------------------ 설정
+
+function loadSettings() {
+  const defaults = {
+    kind: 'audio',
+    audio: { format: 'mp3', bitrate: 320, sampleRate: 0, channels: 0, bitDepth: 16 },
+    video: { format: 'mp4', mode: 'fast' },
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    return {
+      ...defaults,
+      ...saved,
+      audio: { ...defaults.audio, ...(saved.audio || {}) },
+      video: { ...defaults.video, ...(saved.video || {}) },
+    };
+  } catch (_) {
+    return defaults;
+  }
+}
+
+function saveSettings(s) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (_) {}
+}
+
+// ------------------------------------------------------------------ 파일 고르기
+
+function registerFile(file) {
+  const id = `web-file-${++fileSeq}`;
+  files.set(id, file);
+  return id;
+}
+
+function openFileDialog() {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'video/*,audio/*,.mkv,.avi,.webm,.flac,.ogg,.opus,.aif,.aiff,.wma,.mts,.m2ts';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    input.addEventListener('change', () => {
+      const f = input.files && input.files[0];
+      input.remove();
+      resolve(f ? registerFile(f) : null);
+    });
+    input.addEventListener('cancel', () => { input.remove(); resolve(null); });
+    input.click();
+  });
+}
+
+// ------------------------------------------------------------------ 파일 정보·파형
+
+async function probe(id) {
+  const file = files.get(id);
+  if (!file) throw new Error('파일을 찾지 못했어요. 다시 골라 주세요.');
+  if (file.size > LIMITS.maxBytes) {
+    throw new Error(
+      `이 파일은 ${mb(file.size)}MB라서 웹앱에서는 열 수 없어요. 웹앱은 ${mb(LIMITS.maxBytes)}MB까지 다룰 수 있어요.\n` +
+      '긴 영상은 KoeCut 설치 프로그램(맥·윈도우)을 써 주세요.'
+    );
+  }
+  await unmountCurrent();
+  current = { id, file, mountDir: null, path: null };
+  const p = await ensureMounted();
+  emit('status', '파일을 읽는 중…');
+  const { log } = await run(['-hide_banner', '-i', p]);
+  const info = core.parseProbe(log);
+  if (!info.hasAudio && !info.hasVideo) throw new Error('이 파일에서 영상이나 소리를 찾지 못했어요.');
+  const dot = file.name.lastIndexOf('.');
+  return {
+    ...info,
+    file: id,
+    name: file.name,
+    base: dot > 0 ? file.name.slice(0, dot) : file.name,
+    size: file.size,
+  };
+}
+
+let lastPreviewUrl = null;
+
+async function prepare(id, duration) {
+  const file = files.get(id);
+  const p = await ensureMounted();
+  emit('prepare', 0);
+  // 1) 파형: 낮은 음질의 소리를 뽑아 크기만 잰다
+  const r = await run(['-hide_banner', '-i', p, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(PEAK_RATE), '-f', 's16le', '/peaks.pcm'], {
+    totalSeconds: duration,
+    onProgress: (v) => emit('prepare', v * 0.9),
+  });
+  if (r.code !== 0) throw new Error('파형을 그리지 못했어요.');
+  const raw = await readOut('/peaks.pcm');
+  const pcm = new Int16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
+  const bucket = PEAK_RATE / PEAKS_PER_SEC;
+  const peaks = new Float32Array(Math.ceil(pcm.length / bucket));
+  let max = 0;
+  for (let i = 0, k = 0; i < pcm.length; i += bucket, k++) {
+    let m = 0;
+    const end = Math.min(pcm.length, i + bucket);
+    for (let j = i; j < end; j++) {
+      const a = pcm[j] < 0 ? -pcm[j] : pcm[j];
+      if (a > m) m = a;
+    }
+    peaks[k] = m / 32768;
+    if (peaks[k] > max) max = peaks[k];
+  }
+  if (max > 0 && max < 1) for (let i = 0; i < peaks.length; i++) peaks[i] /= max;
+
+  // 2) 미리듣기: 브라우저가 바로 재생할 수 있으면 원본을 그대로, 아니면 듣기용 파일을 만든다
+  if (lastPreviewUrl) URL.revokeObjectURL(lastPreviewUrl);
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const info = core.parseProbe(r.log);
+  const playable = PLAYABLE_EXT.includes(ext) && (!info.audio || PLAYABLE_AUDIO.includes(info.audio.codec));
+  if (playable) {
+    lastPreviewUrl = URL.createObjectURL(file);
+  } else {
+    emit('status', '듣기용 소리를 만드는 중…');
+    const r2 = await run(['-hide_banner', '-i', p, '-map', '0:a:0', '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '44100', '/preview.m4a'], {
+      totalSeconds: duration,
+      onProgress: (v) => emit('prepare', 0.9 + v * 0.1),
+    });
+    if (r2.code !== 0) throw new Error('미리듣기 파일을 만들지 못했어요.');
+    const data = await readOut('/preview.m4a');
+    lastPreviewUrl = URL.createObjectURL(new Blob([data], { type: 'audio/mp4' }));
+  }
+  emit('prepare', 1);
+  return { previewUrl: lastPreviewUrl, peaks, peaksPerSec: PEAKS_PER_SEC };
+}
+
+// ------------------------------------------------------------------ 내보내기
+
+let results = new Map(); // 파일 이름 -> { url, blob }
+
+function download(name) {
+  const r = results.get(name);
+  if (!r) return;
+  const a = document.createElement('a');
+  a.href = r.url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function exportJob(job) {
+  try {
+    const items = core.planItems(job);
+    const reLen = items.filter((it) => core.needsReencode(job, it)).reduce((t, it) => t + (it.end - it.start), 0);
+    if (reLen > LIMITS.maxReencodeSeconds + 0.05) {
+      return {
+        ok: false,
+        message:
+          `웹앱에서는 영상을 새로 만드는 작업을 ${fmtLen(LIMITS.maxReencodeSeconds)}까지만 할 수 있어요. (지금 ${fmtLen(reLen)})\n` +
+          '구간을 짧게 나누거나, 긴 영상은 KoeCut 설치 프로그램을 써 주세요. 소리만 뽑는 것은 길이 제한이 없어요.',
+      };
+    }
+    const p = await ensureMounted();
+    for (const r of results.values()) URL.revokeObjectURL(r.url);
+    results = new Map();
+
+    const base = core.sanitizeName(job.baseName) || 'KoeCut';
+    const ext = core.outExt(job);
+    const mime = core.outMime(job);
+    const totalLen = items.reduce((t, it) => t + Math.max(0.01, it.end - it.start), 0) || 1;
+    const notes = [];
+    let doneLen = 0;
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      const len = Math.max(0.01, it.end - it.start);
+      const report = (v) => emit('export', { index: idx, count: items.length, item: v, overall: (doneLen + v * len) / totalLen });
+      let reencode = core.needsReencode(job, it);
+      if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('원본 형식을 그대로 옮길 수 없어 새로 만들었어요.');
+      const out = `/out_${idx}.${ext}`;
+      let r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
+      if (r.code !== 0 && job.kind === 'video' && !reencode) {
+        if (len > LIMITS.maxReencodeSeconds) {
+          return { ok: false, message: '원본 형식을 그대로 옮길 수 없어 새로 만들어야 하는데, 1분이 넘는 영상은 웹앱에서 새로 만들 수 없어요. KoeCut 설치 프로그램을 써 주세요.' };
+        }
+        notes.push('원본 형식을 그대로 옮길 수 없어 새로 만들었어요.');
+        reencode = true;
+        r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
+      }
+      if (r.code !== 0) {
+        try { await ffmpeg.deleteFile(out); } catch (_) {}
+        return { ok: false, message: '변환 중 문제가 생겼어요.', detail: r.log.split('\n').filter(Boolean).slice(-6).join('\n') };
+      }
+      const data = await readOut(out);
+      let name = `${it.whole ? base : `${base}_${it.label}`}.${ext}`;
+      for (let n = 2; results.has(name); n++) name = `${it.whole ? base : `${base}_${it.label}`}_${n}.${ext}`;
+      const blob = new Blob([data], { type: mime });
+      results.set(name, { url: URL.createObjectURL(blob), blob });
+      doneLen += len;
+    }
+    emit('export', { index: items.length - 1, count: items.length, item: 1, overall: 1 });
+    // 컴퓨터 브라우저에서 파일이 하나면 바로 받는다 (휴대폰은 '받기'를 눌러 저장)
+    if (!isTouch && results.size === 1) download([...results.keys()][0]);
+    return { ok: true, outputs: [...results.keys()], notes: [...new Set(notes)] };
+  } catch (e) {
+    return { ok: false, cancelled: !!e.cancelled, message: e.message || '변환 중 문제가 생겼어요.' };
+  }
+}
+
+function cancel() {
+  if (ffmpeg) {
+    try { ffmpeg.terminate(); } catch (_) {}
+  }
+  ffmpeg = null;
+  if (current) current = { ...current, mountDir: null, path: null };
+}
+
+// ------------------------------------------------------------------ 화면에 열어 주기
+
+window.koe = {
+  isWeb: true,
+  isTouch,
+  limits: LIMITS,
+  getSettings: async () => loadSettings(),
+  setSettings: async (s) => saveSettings(s),
+  openFileDialog,
+  pickFolder: async () => null,
+  pathForFile: (file) => registerFile(file),
+  probe,
+  prepare,
+  exportJob,
+  cancel: async () => cancel(),
+  openFolder: async () => { for (const name of results.keys()) download(name); },
+  showFile: async (name) => download(name),
+  openCoCasting: async () => { window.open(CO_CASTING_URL, '_blank', 'noopener'); },
+  appInfo: async () => ({ version: 'web', platform: 'web' }),
+  onPrepareProgress: (fn) => listen('prepare', fn),
+  onExportProgress: (fn) => listen('export', fn),
+  onStatus: (fn) => listen('status', fn),
+  onMenu: (fn) => listen('menu', fn),
+};

@@ -1,0 +1,184 @@
+// KoeCut 공통 규칙 — 설치 프로그램(Node)과 웹앱(브라우저)이 함께 쓴다.
+// ffmpeg에 넘길 설정, 파일 정보 읽기, 파일 이름 다듬기가 여기 있다.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.KoeCore = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  // 웹앱 제한 (설치 프로그램에는 제한 없음)
+  const WEB_LIMITS = {
+    maxBytes: 200 * 1024 * 1024,   // 파일 크기 200MB
+    maxReencodeSeconds: 60,        // 영상을 새로 만드는 작업은 합계 1분까지
+  };
+
+  const AUDIO_FORMATS = {
+    wav: { ext: 'wav', mime: 'audio/wav' },
+    mp3: { ext: 'mp3', mime: 'audio/mpeg' },
+    m4a: { ext: 'm4a', mime: 'audio/mp4' },  // AAC (.m4a)
+    aac: { ext: 'aac', mime: 'audio/aac' },  // AAC (.aac, ADTS)
+  };
+
+  const VIDEO_FORMATS = {
+    mp4: { ext: 'mp4', mime: 'video/mp4' },
+    mov: { ext: 'mov', mime: 'video/quicktime' },
+    mkv: { ext: 'mkv', mime: 'video/x-matroska' },
+  };
+
+  function parseClock(str) {
+    const m = /(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(str);
+    if (!m) return null;
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+
+  // ffmpeg -i 의 출력에서 길이·영상·소리 정보를 읽는다
+  function parseProbe(stderr) {
+    const info = { duration: null, container: null, hasVideo: false, hasAudio: false, video: null, audio: null };
+    const input = /Input #0, ([^,]+(?:,[^,]+)*?), from/.exec(stderr);
+    if (input) info.container = input[1];
+    const dur = /Duration: (\d+:\d+:\d+(?:\.\d+)?)/.exec(stderr);
+    if (dur) info.duration = parseClock(dur[1]);
+
+    for (const raw of stderr.split(/\r?\n/)) {
+      const line = raw.trim();
+      const s = /Stream #0:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?: (Video|Audio): (.*)$/.exec(line);
+      if (!s) continue;
+      const kind = s[1];
+      const rest = s[2];
+      if (kind === 'Video' && !info.hasVideo) {
+        if (/attached pic/.test(line)) continue; // 앨범 표지는 영상으로 치지 않는다
+        info.hasVideo = true;
+        const size = /, (\d{2,5})x(\d{2,5})/.exec(rest);
+        const fps = /([\d.]+) fps/.exec(rest);
+        info.video = {
+          codec: rest.split(/[ ,(]/)[0],
+          width: size ? Number(size[1]) : null,
+          height: size ? Number(size[2]) : null,
+          fps: fps ? Number(fps[1]) : null,
+        };
+      }
+      if (kind === 'Audio' && !info.hasAudio) {
+        info.hasAudio = true;
+        const rate = /(\d+) Hz/.exec(rest);
+        let channels = null;
+        if (/\bmono\b/.test(rest)) channels = 1;
+        else if (/\bstereo\b/.test(rest)) channels = 2;
+        else {
+          const ch = /(\d)\.(\d)/.exec(rest);
+          if (ch) channels = Number(ch[1]) + Number(ch[2]);
+        }
+        info.audio = { codec: rest.split(/[ ,(]/)[0], sampleRate: rate ? Number(rate[1]) : null, channels };
+      }
+    }
+    return info;
+  }
+
+  function audioCodecArgs(opts) {
+    const a = [];
+    switch (opts.format) {
+      case 'wav':
+        a.push('-c:a', opts.bitDepth === 24 ? 'pcm_s24le' : 'pcm_s16le');
+        break;
+      case 'mp3':
+        a.push('-c:a', 'libmp3lame', '-b:a', `${opts.bitrate || 320}k`);
+        break;
+      case 'm4a':
+      case 'aac':
+        a.push('-c:a', 'aac', '-b:a', `${opts.bitrate || 256}k`);
+        break;
+      default:
+        throw new Error('알 수 없는 형식: ' + opts.format);
+    }
+    if (opts.sampleRate) a.push('-ar', String(opts.sampleRate));
+    if (opts.channels) a.push('-ac', String(opts.channels));
+    if (opts.format === 'm4a') a.push('-movflags', '+faststart');
+    if (opts.format === 'aac') a.push('-f', 'adts');
+    return a;
+  }
+
+  function videoArgs(reencode, preset) {
+    if (!reencode) return ['-map', '0:v:0?', '-map', '0:a?', '-c', 'copy'];
+    return [
+      '-map', '0:v:0?', '-map', '0:a?',
+      '-c:v', 'libx264', '-preset', preset || 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '192k',
+    ];
+  }
+
+  // '빠르게(그대로 옮기기)'가 가능한지 — 담는 그릇(mp4·mov)마다 넣을 수 있는 형식이 다르다
+  const COPY_OK = {
+    mp4: { video: ['h264', 'hevc', 'av1', 'mpeg4'], audio: ['aac', 'mp3', 'ac3', 'eac3', 'alac'] },
+    mov: { video: ['h264', 'hevc', 'prores', 'mpeg4', 'mjpeg'], audio: ['aac', 'mp3', 'alac', 'pcm_s16le', 'pcm_s24le', 'pcm_s16be', 'pcm_s24be'] },
+  };
+  function canCopy(info, format) {
+    const rule = COPY_OK[format];
+    if (!rule || !info) return true;
+    if (info.video && !rule.video.includes(info.video.codec)) return false;
+    if (info.audio && !rule.audio.includes(info.audio.codec)) return false;
+    return true;
+  }
+
+  function sanitizeName(name) {
+    return String(name || '')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+  }
+
+  // 내보낼 목록: 구간이 없으면 파일 전체 하나
+  function planItems(job) {
+    if (job.segments && job.segments.length) {
+      return job.segments.map((s, i) => ({
+        start: s.start,
+        end: s.end,
+        label: sanitizeName(s.name) || `구간${String(i + 1).padStart(2, '0')}`,
+        whole: false,
+      }));
+    }
+    return [{ start: 0, end: job.duration, label: null, whole: true }];
+  }
+
+  function outExt(job) {
+    return job.kind === 'audio' ? AUDIO_FORMATS[job.audio.format].ext : VIDEO_FORMATS[job.video.format].ext;
+  }
+
+  function outMime(job) {
+    return job.kind === 'audio' ? AUDIO_FORMATS[job.audio.format].mime : VIDEO_FORMATS[job.video.format].mime;
+  }
+
+  // 한 항목을 만드는 ffmpeg 명령 (입력·출력 경로만 바꿔 끼우면 된다)
+  function buildArgs(job, it, input, output, { reencode = false, preset } = {}) {
+    const len = Math.max(0.01, it.end - it.start);
+    const pre = ['-hide_banner', '-nostdin', '-y'];
+    const seek = it.whole ? [] : ['-ss', it.start.toFixed(3)];
+    const limit = it.whole ? [] : ['-t', len.toFixed(3)];
+    if (job.kind === 'audio') {
+      return [...pre, ...seek, '-i', input, ...limit, '-map', '0:a:0', '-vn', '-map_metadata', '-1', ...audioCodecArgs(job.audio), output];
+    }
+    const extra = reencode && (job.video.format === 'mp4' || job.video.format === 'mov') ? ['-movflags', '+faststart'] : [];
+    return [...pre, ...seek, '-i', input, ...limit, ...videoArgs(reencode, preset), ...extra, output];
+  }
+
+  // 영상을 새로 만들어야 하는지 (구간을 자르거나, 사용자가 골랐거나, 그대로 옮길 수 없을 때)
+  function needsReencode(job, it) {
+    if (job.kind !== 'video') return false;
+    return job.video.mode === 'reencode' || !it.whole || !canCopy(job.info, job.video.format);
+  }
+
+  return {
+    WEB_LIMITS,
+    AUDIO_FORMATS,
+    VIDEO_FORMATS,
+    parseProbe,
+    audioCodecArgs,
+    videoArgs,
+    canCopy,
+    sanitizeName,
+    planItems,
+    outExt,
+    outMime,
+    buildArgs,
+    needsReencode,
+  };
+});

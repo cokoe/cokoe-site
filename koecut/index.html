@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' blob: data:" />
+  <title>KoeCut — 목소리만 뽑고, 자르고, 바꾸기</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="description" content="영상에서 목소리만 뽑고, 원하는 구간을 잘라 내고, 형식을 바꾸는 COKOE의 도구. 파일은 내 기기 안에서만 처리돼요." />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="KoeCut" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">Koe<b>Cut</b></span>
+      <span class="by">by COKOE</span>
+    </div>
+    <div class="file-head hidden" id="fileHead">
+      <div class="file-name" id="fileName"></div>
+      <div class="chips" id="fileChips"></div>
+    </div>
+    <button class="btn ghost hidden" id="btnOpenOther">다른 파일 열기</button>
+  </header>
+
+  <!-- 파일을 열기 전 -->
+  <main id="emptyView" class="empty">
+    <div class="drop" id="dropZone">
+      <div class="drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="64" height="64"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 32h4M16 22v20M24 14v36M32 24v16M40 10v44M48 20v24M56 30v4"/></g></svg>
+      </div>
+      <h1><span class="no-touch">영상이나 오디오 파일을 여기로 끌어다 놓으세요</span><span class="touch-only">영상이나 오디오 파일을 골라 주세요</span></h1>
+      <p>소리만 뽑기 · 형식 바꾸기 · 원하는 구간 잘라 내기</p>
+      <button class="btn primary big" id="btnOpen">파일 고르기</button>
+      <p class="formats">mp4 · mov · mkv · avi · webm · wav · mp3 · m4a · aac · flac 등</p>
+      <p class="web-limit web-only">웹앱은 <b>200MB</b>까지 다뤄요 · 긴 영상은 KoeCut 설치 프로그램으로</p>
+    </div>
+    <p class="privacy">파일은 인터넷에 올라가지 않고 내 기기 안에서만 처리돼요.</p>
+  </main>
+
+  <!-- 파일을 연 뒤 -->
+  <main id="workView" class="work hidden">
+    <section class="wave-panel">
+      <div class="wave-wrap">
+        <div id="timeline"></div>
+        <div id="waveform"></div>
+        <div class="wave-loading hidden" id="waveLoading">
+          <div class="spinner"></div>
+          <span id="waveLoadingText">파형을 그리는 중…</span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div class="t-left">
+          <button class="icon-btn" id="btnToStart" title="처음으로 (Home)">
+            <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+          </button>
+          <button class="icon-btn play" id="btnPlay" title="재생 / 멈춤 (스페이스)">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>
+            <svg class="i-pause hidden" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+          </button>
+          <div class="clock"><span id="curTime">0:00.00</span><span class="sep">/</span><span id="totTime">0:00.00</span></div>
+        </div>
+        <div class="t-mid">
+          <button class="btn mark" id="btnMarkIn" title="지금 위치를 구간 시작으로 (I)"><kbd>I</kbd> 시작 표시</button>
+          <button class="btn mark" id="btnMarkOut" title="지금 위치를 구간 끝으로 (O)"><kbd>O</kbd> 끝 표시</button>
+          <button class="btn toggle" id="btnLoop" title="고른 구간 반복 재생 (L)"><kbd>L</kbd> 구간 반복</button>
+        </div>
+        <div class="t-right">
+          <button class="icon-btn small" id="btnZoomOut" title="축소 (-)">−</button>
+          <input type="range" id="zoom" min="0" max="1000" value="0" />
+          <button class="icon-btn small" id="btnZoomIn" title="확대 (+)">+</button>
+        </div>
+      </div>
+      <div class="hint" id="hint">파형 위를 끌어서 구간을 고르거나, 재생하면서 <kbd>I</kbd>·<kbd>O</kbd>를 누르세요. 구간을 고른 뒤 <kbd>←</kbd><kbd>→</kbd>는 시작점, <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd>는 끝점을 0.1초씩 옮겨요.</div>
+    </section>
+
+    <section class="bottom">
+      <div class="card segments">
+        <div class="card-head">
+          <h2>구간 <span class="count" id="segCount">0</span></h2>
+          <button class="btn ghost small" id="btnClearSegs">모두 지우기</button>
+        </div>
+        <div class="seg-add">
+          <span class="lbl">초로 넣기</span>
+          <input type="text" id="addStart" placeholder="시작 (예: 1:23.5)" />
+          <span class="dash">~</span>
+          <input type="text" id="addEnd" placeholder="끝 (예: 1:30)" />
+          <button class="btn small" id="btnAddSeg">추가</button>
+        </div>
+        <div class="seg-list" id="segList"></div>
+        <div class="seg-empty" id="segEmpty">구간이 없으면 <b>파일 전체</b>를 내보내요.</div>
+      </div>
+
+      <div class="card export">
+        <div class="card-head"><h2>내보내기</h2></div>
+
+        <div class="seg-ctrl" id="kindCtrl">
+          <button data-kind="audio" class="on">소리만</button>
+          <button data-kind="video">영상</button>
+        </div>
+
+        <div id="audioOpts" class="opts">
+          <label>형식
+            <select id="aFormat">
+              <option value="wav">WAV (무손실)</option>
+              <option value="mp3">MP3</option>
+              <option value="m4a">AAC (.m4a)</option>
+              <option value="aac">AAC (.aac)</option>
+            </select>
+          </label>
+          <label id="aQualityWrap">음질
+            <select id="aQuality"></select>
+          </label>
+          <label>샘플레이트
+            <select id="aRate">
+              <option value="0">원본 그대로</option>
+              <option value="44100">44.1kHz</option>
+              <option value="48000">48kHz</option>
+            </select>
+          </label>
+          <label>채널
+            <select id="aChannels">
+              <option value="0">원본 그대로</option>
+              <option value="1">모노</option>
+              <option value="2">스테레오</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="videoOpts" class="opts hidden">
+          <label>형식
+            <select id="vFormat">
+              <option value="mp4">MP4</option>
+              <option value="mov">MOV</option>
+              <option value="mkv">MKV</option>
+            </select>
+          </label>
+          <label>방식
+            <select id="vMode">
+              <option value="fast">빠르게 (화질 그대로)</option>
+              <option value="reencode">새로 만들기 (어디서나 재생)</option>
+            </select>
+          </label>
+          <p class="note" id="vNote">구간을 자를 때는 정확한 위치를 위해 자동으로 새로 만들어요.</p>
+        </div>
+
+        <div class="target">
+          <div class="target-line">
+            <span class="lbl">내보낼 것</span>
+            <span id="targetText">파일 전체</span>
+          </div>
+          <div class="target-line" id="dirLine">
+            <span class="lbl">저장 폴더</span>
+            <span class="path" id="outDir" title=""></span>
+            <button class="btn ghost small" id="btnPickDir">바꾸기</button>
+          </div>
+        </div>
+
+        <button class="btn primary big wide" id="btnExport">내보내기</button>
+
+        <div class="progress hidden" id="progressBox">
+          <div class="bar"><div class="fill" id="progressFill"></div></div>
+          <div class="progress-row">
+            <span id="progressText">준비 중…</span>
+            <button class="btn ghost small" id="btnCancel">취소</button>
+          </div>
+        </div>
+
+        <div class="done hidden" id="doneBox">
+          <div class="done-title" id="doneTitle"></div>
+          <ul class="done-list" id="doneList"></ul>
+          <div class="done-actions">
+            <button class="btn small" id="btnOpenOut">폴더 열기</button>
+            <button class="btn small accent" id="btnCoCasting">Co.Casting에 올리기</button>
+          </div>
+          <p class="note">출연작 일부가 들어간 파일은 공개해도 되는 범위인지 확인하세요.</p>
+        </div>
+
+        <div class="error hidden" id="errorBox"></div>
+      </div>
+    </section>
+    <p class="privacy small">파일은 인터넷에 올라가지 않고 내 기기 안에서만 처리돼요. 본인 출연분이나 권리가 있는 파일에만 써 주세요.<span class="web-only-inline"> · <a href="LICENSES.txt" target="_blank">오픈소스 안내</a></span></p>
+  </main>
+
+  <div class="drag-cover hidden" id="dragCover"><div>여기에 놓으세요</div></div>
+  <div class="toast hidden" id="toast"></div>
+  <audio id="player" preload="auto"></audio>
+
+  <script src="core.js"></script>
+  <script type="module" src="koe-web.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+KoeCut 웹앱이 함께 쓰는 공개 프로그램 (Open-source notices)
+
+1. FFmpeg (ffmpeg.wasm 코어, @ffmpeg/core 0.12)
+   - 브라우저 안에서 소리·영상을 변환하는 엔진
+   - FFmpeg는 LGPL/GPL로 배포되며, 이 코어에는 GPL 구성 요소(libx264 등)가 들어 있다.
+   - 소스: https://github.com/ffmpegwasm/ffmpeg.wasm , https://ffmpeg.org
+   - 라이선스: GNU GPL v2 이상 — https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+2. ffmpeg.wasm (@ffmpeg/ffmpeg) — MIT License
+   https://github.com/ffmpegwasm/ffmpeg.wasm
+
+3. wavesurfer.js — BSD-3-Clause License
+   https://github.com/katspaugh/wavesurfer.js
+
+© 2026 COKOE
