@@ -12,4 +12,9 @@ KoeCut 웹앱이 함께 쓰는 공개 프로그램 (Open-source notices)
 3. wavesurfer.js — BSD-3-Clause License
    https://github.com/katspaugh/wavesurfer.js
 
+4. Mediabunny — Mozilla Public License 2.0
+   - 휴대폰·컴퓨터의 영상 칩(WebCodecs)으로 영상을 읽고 만드는 부분
+   - 고치지 않은 원본을 그대로 쓴다. 라이선스 전문: vendor/mediabunny/LICENSE
+   - 소스: https://github.com/Vanilagy/mediabunny
+
 © 2026 COKOE

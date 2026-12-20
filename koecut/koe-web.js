@@ -134,6 +134,78 @@ async function readOut(path) {
   return data;
 }
 
+// ------------------------------------------------------------------ 영상 칩으로 만들기 (2026-12-21)
+// 휴대폰·컴퓨터의 영상 전용 칩을 브라우저(WebCodecs)로 빌려 쓴다. 파일 읽기·쓰기는 mediabunny.
+// 영상을 다시 만드는 일(어디서나 열리게·용량 줄이기·영상 구간 자르기)에만 쓰고, 안 되면 지금 엔진(ffmpeg)으로 넘어간다.
+// 아이폰 시험: 720p를 실제 시간의 6.3배로 만듦 (지금 엔진 약 0.25배)
+
+let MB = null;
+const mediabunny = async () => (MB ||= await import('./vendor/mediabunny/mediabunny.min.mjs'));
+let chipOk = null;          // 이 기기에서 칩으로 H.264를 만들 수 있는지 (null = 아직 모름)
+let currentConv = null;     // 지금 칩으로 만드는 중인 작업 (취소용)
+let chipCancelled = false;
+
+async function checkChip() {
+  if (chipOk !== null) return chipOk;
+  try {
+    if (typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined') return (chipOk = false);
+    const r = await VideoEncoder.isConfigSupported({ codec: 'avc1.64001f', width: 1280, height: 720, bitrate: 2_500_000, framerate: 30 });
+    chipOk = !!r.supported;
+  } catch (_) { chipOk = false; }
+  return chipOk;
+}
+checkChip();
+
+function chipEligible(job, it) {
+  return chipOk === true && job.kind === 'video' && ['mp4', 'mov'].includes(job.video.format) && !it.joined && core.needsReencode(job, it);
+}
+
+async function chipConvert(job, it, len, report) {
+  const t0 = performance.now();
+  const M = await mediabunny();
+  const input = new M.Input({ source: new M.BlobSource(current.file), formats: M.ALL_FORMATS });
+  const vt = await input.getPrimaryVideoTrack();
+  if (!vt) throw new Error('영상 트랙 없음');
+  const at = await input.getPrimaryAudioTrack();
+  const dw = vt.displayWidth, dh = vt.displayHeight;   // 세로 영상이면 회전을 바로잡은 크기
+  let size = null, vbps, abps;
+  if (job.video.mode === 'compress') {
+    const opts = { ...(job.video.compress || {}) };
+    if (opts.level === 'target' && job._totalLen) opts.targetMB = (opts.targetMB * len) / job._totalLen;
+    const plan = core.compressPlan({ video: { width: dw, height: dh } }, len, opts, job.size, job.duration);
+    size = plan.size && (plan.size.w !== dw || plan.size.h !== dh) ? plan.size : null;
+    abps = plan.audio * 1000;
+    vbps = plan.video.bitrate ? plan.video.bitrate * 1000 : Math.max(300_000, Math.round((plan.estimateBytes * 8) / len - abps));
+  } else {
+    // 어디서나 열리게 다시 만들기·구간 자르기: 화질을 넉넉하게
+    vbps = Math.round(Math.max(2_000_000, (8_000_000 * dw * dh) / (1920 * 1080)));
+    abps = 192_000;
+  }
+  const target = new M.BufferTarget();
+  const output = new M.Output({
+    format: job.video.format === 'mov' ? new M.MovOutputFormat() : new M.Mp4OutputFormat({ fastStart: 'in-memory' }),
+    target,
+  });
+  const conv = await M.Conversion.init({
+    input, output, tracks: 'primary', showWarnings: false,
+    video: { codec: 'avc', bitrate: vbps, forceTranscode: true, keyFrameInterval: 2, ...(size ? { width: size.w, height: size.h, fit: 'fill' } : {}) },
+    // 원본 소리가 이미 AAC면 다시 만들지 않고 그대로 옮긴다 (음질 그대로, 더 빠름)
+    audio: at && at.codec === 'aac' ? { codec: 'aac' } : { codec: 'aac', bitrate: abps },
+    ...(it.whole ? {} : { trim: { start: it.start, end: it.end } }),
+  });
+  if (!conv.isValid) throw new Error('칩으로 만들 수 없음: ' + conv.discardedTracks.map((d) => d.reason).join(','));
+  if (at && !conv.utilizedTracks.some((t) => t.type === 'audio')) throw new Error('소리를 칩 방식으로 옮길 수 없음');
+  console.log(`칩 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`);
+  conv.onProgress = (p) => report(Math.max(0, Math.min(1, p)));
+  currentConv = conv;
+  try {
+    await conv.execute();
+  } finally {
+    currentConv = null;
+  }
+  return new Uint8Array(target.buffer);
+}
+
 // ------------------------------------------------------------------ 설정
 
 function loadSettings() {
@@ -280,7 +352,9 @@ function download(name) {
 async function exportJob(job) {
   try {
     const items = core.planItems(job);
-    const p = await ensureMounted();
+    await checkChip();
+    chipCancelled = false;
+    let usedChip = false;
     for (const r of results.values()) URL.revokeObjectURL(r.url);
     results = new Map();
 
@@ -310,18 +384,32 @@ async function exportJob(job) {
       };
       let reencode = core.needsReencode(job, it);
       if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
-      const out = `/out_${idx}.${ext}`;
-      let r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
-      if (r.code !== 0 && job.kind === 'video' && !reencode) {
-        notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
-        reencode = true;
-        r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
+      let data = null;
+      if (chipEligible(job, it)) {
+        try {
+          data = await chipConvert(job, it, len, report);
+          usedChip = true;
+        } catch (e) {
+          if (chipCancelled || (e && e.name === 'ConversionCanceledError')) { const c = new Error('취소했어요.'); c.cancelled = true; throw c; }
+          console.warn('칩 방식 실패, 지금 엔진으로 다시 해요', e && e.name, e && e.message);
+          data = null;
+        }
       }
-      if (r.code !== 0) {
-        try { await ffmpeg.deleteFile(out); } catch (_) {}
-        return { ok: false, message: '변환 중 문제가 생겼어요.', detail: r.log.split('\n').filter(Boolean).slice(-6).join('\n') };
+      if (!data) {
+        const out = `/out_${idx}.${ext}`;
+        const p = await ensureMounted();
+        let r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
+        if (r.code !== 0 && job.kind === 'video' && !reencode) {
+          notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
+          reencode = true;
+          r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
+        }
+        if (r.code !== 0) {
+          try { await ffmpeg.deleteFile(out); } catch (_) {}
+          return { ok: false, message: '변환 중 문제가 생겼어요.', detail: r.log.split('\n').filter(Boolean).slice(-6).join('\n') };
+        }
+        data = await readOut(out);
       }
-      const data = await readOut(out);
       const stem = core.outName(job, base, it);
       let name = `${stem}.${ext}`;
       for (let n = 2; results.has(name); n++) name = `${stem}_${n}.${ext}`;
@@ -351,6 +439,8 @@ async function exportJob(job) {
 }
 
 function cancel() {
+  chipCancelled = true;
+  if (currentConv) { try { currentConv.cancel(); } catch (_) {} }
   if (ffmpeg) {
     try { ffmpeg.terminate(); } catch (_) {}
   }
@@ -363,6 +453,9 @@ function cancel() {
 window.koe = {
   isWeb: true,
   isTouch,
+  // 이 작업을 칩으로 할 수 있는지 (휴대폰에서 '오래 걸림' 판단에 씀)
+  hasChip: () => chipOk === true,
+  usesChip: (job) => chipOk === true && core.planItems(job).every((it) => chipEligible(job, it)),
   limits: LIMITS,
   getSettings: async () => loadSettings(),
   setSettings: async (s) => saveSettings(s),

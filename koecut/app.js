@@ -451,7 +451,7 @@ async function openFile(file) {
   }
   media = info;
   renderFileHead();
-  if (IS_WEB && IS_TOUCH && info.size > ((koe.limits || {}).phoneHeavyFileBytes || 500 * 1024 * 1024)) {
+  if (IS_WEB && IS_TOUCH && !(koe.hasChip && koe.hasChip()) && info.size > ((koe.limits || {}).phoneHeavyFileBytes || 500 * 1024 * 1024)) {
     showPcAddress();
     $('pcAdviceText').textContent = `큰 파일(${bytesText(info.size)})이라 휴대폰에서는 파형을 그리고 내보내는 데 오래 걸릴 수 있어요.\n소리만 뽑기나 짧은 구간은 휴대폰에서도 괜찮아요. 긴 영상을 다시 만들거나 줄이는 일은 노트북·데스크톱에서 아래 주소로 해 주세요.`;
   }
@@ -754,6 +754,8 @@ async function doExport() {
   if (IS_WEB && IS_TOUCH && window.KoeCore && KoeCore.estimateWork) {
     const L = koe.limits || {};
     const est = KoeCore.estimateWork(job);
+    // 영상 칩으로 할 수 있으면 지금 엔진보다 20배쯤 빠르다 (아이폰 시험: 25배)
+    if (koe.usesChip && koe.usesChip(job)) est.work /= 20;
     const heavyWork = est.work > (L.phoneHeavyWork || 90);
     const heavyOut = est.outBytes > (L.phoneHeavyOutBytes || 600 * 1024 * 1024);
     if (heavyWork || heavyOut) {

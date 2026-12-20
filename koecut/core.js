@@ -218,9 +218,16 @@
     };
   }
 
+  // 짧은 쪽을 맞추는 크기 조정 — 세로로 찍은 휴대폰 영상(회전 정보가 있는 영상)도 찌그러지지 않게
+  // ffmpeg은 회전을 먼저 바로잡은 뒤 크기를 바꾸므로, 가로·세로를 정하지 않고 '짧은 쪽'만 정한다
+  function scaleExpr(size) {
+    const side = Math.min(size.w, size.h);
+    return `scale='if(gte(iw,ih),-2,${side})':'if(gte(iw,ih),${side},-2)':flags=lanczos`;
+  }
+
   function compressArgs(plan, preset) {
     const a = ['-map', '0:v:0?', '-map', '0:a:0?'];
-    if (plan.size) a.push('-vf', `scale=${plan.size.w}:${plan.size.h}:flags=lanczos`);
+    if (plan.size) a.push('-vf', scaleExpr(plan.size));
     a.push('-c:v', 'libx264', '-preset', preset || 'faster', '-pix_fmt', 'yuv420p', '-profile:v', 'high');
     if (plan.video.bitrate) {
       const b = plan.video.bitrate;
@@ -267,7 +274,7 @@
     if (job.video.mode === 'compress') {
       const opts = { ...(job.video.compress || {}) };
       const plan = compressPlan(job.info, len, opts, job.size, job.duration);
-      if (plan.size) { f.push(`[jv]scale=${plan.size.w}:${plan.size.h}:flags=lanczos[jvs]`); vOut = '[jvs]'; }
+      if (plan.size) { f.push(`[jv]${scaleExpr(plan.size)}[jvs]`); vOut = '[jvs]'; }
       enc = ['-c:v', 'libx264', '-preset', preset === 'ultrafast' ? 'veryfast' : (preset || 'faster'), '-pix_fmt', 'yuv420p'];
       if (plan.video.bitrate) enc.push('-b:v', `${plan.video.bitrate}k`, '-maxrate', `${Math.round(plan.video.bitrate * 1.3)}k`, '-bufsize', `${plan.video.bitrate * 2}k`);
       else enc.push('-crf', String(plan.video.crf));
