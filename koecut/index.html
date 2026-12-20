@@ -38,7 +38,7 @@
       <p>소리만 뽑기 · 형식 바꾸기 · 원하는 구간 잘라 내기</p>
       <button class="btn primary big" id="btnOpen">파일 고르기</button>
       <p class="formats">mp4 · mov · mkv · avi · webm · wav · mp3 · m4a · aac · flac 등</p>
-      <p class="web-limit web-only">웹앱은 <b>200MB</b>까지 다뤄요 · 긴 영상은 KoeCut 설치 프로그램으로</p>
+      <p class="web-limit web-only"><b>1.5GB</b>까지 열 수 있어요 · 큰 영상은 노트북·데스크톱에서 훨씬 빨라요</p>
     </div>
     <p class="privacy">파일은 인터넷에 올라가지 않고 내 기기 안에서만 처리돼요.</p>
   </main>
@@ -186,12 +186,25 @@
 
         <button class="btn primary big wide" id="btnExport">내보내기</button>
 
+        <div class="pc-advice hidden" id="pcAdvice">
+          <div class="pc-advice-text" id="pcAdviceText"></div>
+          <div class="pc-advice-actions" id="pcAdviceAsk">
+            <button class="btn small" id="btnGoPc">컴퓨터에서 할게요</button>
+            <button class="btn small accent" id="btnStayPhone">그래도 휴대폰에서 하기</button>
+          </div>
+          <div class="pc-advice-actions hidden" id="pcAdviceAddr">
+            <span class="pc-addr">cokoe.kr/koecut</span>
+            <button class="btn small" id="btnCopyAddr">주소 복사</button>
+          </div>
+        </div>
+
         <div class="progress hidden" id="progressBox">
           <div class="bar"><div class="fill" id="progressFill"></div></div>
           <div class="progress-row">
             <span id="progressText">준비 중…</span>
             <button class="btn ghost small" id="btnCancel">취소</button>
           </div>
+          <div class="note warn hidden" id="progressLong"></div>
         </div>
 
         <div class="done hidden" id="doneBox">

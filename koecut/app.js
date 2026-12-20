@@ -451,6 +451,10 @@ async function openFile(file) {
   }
   media = info;
   renderFileHead();
+  if (IS_WEB && IS_TOUCH && info.size > ((koe.limits || {}).phoneHeavyFileBytes || 500 * 1024 * 1024)) {
+    showPcAddress();
+    $('pcAdviceText').textContent = `큰 파일(${bytesText(info.size)})이라 휴대폰에서는 파형을 그리고 내보내는 데 오래 걸릴 수 있어요.\n소리만 뽑기나 짧은 구간은 휴대폰에서도 괜찮아요. 긴 영상을 다시 만들거나 줄이는 일은 노트북·데스크톱에서 아래 주소로 해 주세요.`;
+  }
   $('totTime').textContent = fmt(info.duration);
   $('curTime').textContent = fmt(0);
 
@@ -651,6 +655,7 @@ function updateTarget() {
 }
 
 function hideResult() {
+  if ($('pcAdvice')) $('pcAdvice').classList.add('hidden');
   $('doneBox').classList.add('hidden');
   $('errorBox').classList.add('hidden');
 }
@@ -668,6 +673,55 @@ function showError(msg, detail) {
     box.appendChild(d);
   }
   box.classList.remove('hidden');
+}
+
+// 휴대폰에서 일의 양(720p 1초 = 1)을 걸리는 시간으로 아주 넓게 어림 (휴대폰은 1초 영상에 대략 3~6초)
+function roughTime(work) {
+  const lo = Math.max(1, Math.round((work * 3) / 60));
+  const hi = Math.max(lo + 1, Math.round((work * 6) / 60));
+  if (hi >= 120) return `${Math.round(lo / 60)}~${Math.round(hi / 60)}시간`;
+  return `${lo}~${hi}분`;
+}
+function bytesText(b) {
+  return b >= 1024 * 1024 * 1024 ? `${(b / 1024 / 1024 / 1024).toFixed(1)}GB` : `${Math.max(1, Math.round(b / 1024 / 1024))}MB`;
+}
+function etaText(sec) {
+  if (sec == null) return '';
+  if (sec < 60) return ' · 남은 시간 1분 이내';
+  const m = Math.round(sec / 60);
+  if (m < 60) return ` · 남은 시간 약 ${m}분`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return ` · 남은 시간 약 ${h}시간${r ? ` ${r}분` : ''}`;
+}
+
+let phoneAcked = false;   // 이번 내보내기에서 휴대폰 경고를 이미 보고 '그래도 하기'를 눌렀는지
+let longWarned = false;
+
+function askPhoneOrPc(text) {
+  return new Promise((resolve) => {
+    $('pcAdviceText').textContent = text;
+    $('pcAdviceAsk').classList.remove('hidden');
+    $('pcAdviceAddr').classList.add('hidden');
+    $('pcAdvice').classList.remove('hidden');
+    const done = (v) => {
+      $('btnStayPhone').onclick = null;
+      $('btnGoPc').onclick = null;
+      if (v) $('pcAdvice').classList.add('hidden');
+      else showPcAddress();
+      resolve(v);
+    };
+    $('btnStayPhone').onclick = () => done(true);
+    $('btnGoPc').onclick = () => done(false);
+    $('pcAdvice').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function showPcAddress() {
+  $('pcAdviceText').textContent = '노트북이나 데스크톱 브라우저에서 아래 주소를 열고, 같은 파일을 넣어 주세요.\n파일은 카카오톡 나에게 보내기·에어드롭·클라우드 등으로 옮길 수 있어요.';
+  $('pcAdviceAsk').classList.add('hidden');
+  $('pcAdviceAddr').classList.remove('hidden');
+  $('pcAdvice').classList.remove('hidden');
 }
 
 async function doExport() {
@@ -695,7 +749,30 @@ async function doExport() {
   if (job.audio.sampleRate === 0) delete job.audio.sampleRate;
   if (job.audio.channels === 0) delete job.audio.channels;
 
+  // 휴대폰에서 오래 걸리거나 무거운 작업이면 먼저 컴퓨터를 권한다
+  phoneAcked = false;
+  if (IS_WEB && IS_TOUCH && window.KoeCore && KoeCore.estimateWork) {
+    const L = koe.limits || {};
+    const est = KoeCore.estimateWork(job);
+    const heavyWork = est.work > (L.phoneHeavyWork || 90);
+    const heavyOut = est.outBytes > (L.phoneHeavyOutBytes || 600 * 1024 * 1024);
+    if (heavyWork || heavyOut) {
+      const why = [];
+      if (heavyWork) why.push(`영상을 새로 만드는 양이 많아서 휴대폰에서는 ${roughTime(est.work)} 걸릴 수 있어요.`);
+      if (heavyOut) why.push(`결과 파일이 ${bytesText(est.outBytes)}쯤 될 것 같아서 휴대폰 메모리가 모자랄 수 있어요.`);
+      const go = await askPhoneOrPc(
+        why.join('\n') + '\n노트북·데스크톱 브라우저에서 같은 주소로 열면 훨씬 빠르고 안전해요.' +
+        '\n휴대폰에서 하실 땐 끝날 때까지 이 화면을 켜 두세요. 다른 앱으로 가면 멈출 수 있어요.'
+      );
+      if (!go) return;
+      phoneAcked = true;
+    }
+  }
+
   exporting = true;
+  longWarned = false;
+  $('pcAdvice').classList.add('hidden');
+  $('progressLong').classList.add('hidden');
   $('btnExport').disabled = true;
   $('progressBox').classList.remove('hidden');
   $('progressFill').style.width = '0%';
@@ -809,7 +886,21 @@ function bind() {
   koe.onExportProgress((p) => {
     $('progressFill').style.width = `${(p.overall * 100).toFixed(1)}%`;
     const pre = p.count > 1 ? `${p.index + 1}/${p.count}번째 파일 ` : '';
-    $('progressText').textContent = `${pre}만드는 중… ${Math.round(p.overall * 100)}%`;
+    $('progressText').textContent = `${pre}만드는 중… ${Math.round(p.overall * 100)}%${etaText(p.eta)}`;
+    // 휴대폰에서 하다 보니 오래 걸릴 것 같으면 한 번 알려 준다
+    const L = koe.limits || {};
+    if (IS_WEB && IS_TOUCH && !longWarned && p.eta != null && p.eta > (L.phoneLongEtaSeconds || 600)) {
+      longWarned = true;
+      const el = $('progressLong');
+      el.textContent = (phoneAcked ? '예상보다 오래 걸리고 있어요.' : '휴대폰에서는 꽤 오래 걸리는 작업이에요.') +
+        '\n끝날 때까지 이 화면을 켜 두세요. 다른 앱으로 가거나 화면이 꺼지면 멈출 수 있어요.' +
+        "\n노트북·데스크톱에서 cokoe.kr/koecut 을 열면 훨씬 빨라요. 그렇게 하시려면 '취소'를 누르세요.";
+      el.classList.remove('hidden');
+    }
+  });
+  $('btnCopyAddr').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText('https://cokoe.kr/koecut'); toast('주소를 복사했어요'); }
+    catch (_) { toast('cokoe.kr/koecut'); }
   });
 
   // 끌어다 놓기

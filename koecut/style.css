@@ -474,3 +474,21 @@ body.touch .topbar { -webkit-app-region: no-drag; }
   .done-list { max-height: none; }
   .done-list li { padding: 8px 0; white-space: normal; }
 }
+
+/* 휴대폰에서 무거운 작업일 때 컴퓨터를 권하는 상자 */
+.pc-advice {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 138, 61, .10);
+  border: 1px solid rgba(255, 138, 61, .35);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.pc-advice.hidden { display: none; }
+.pc-advice-text { white-space: pre-line; }
+.pc-advice-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+.pc-advice-actions.hidden { display: none; }
+.pc-addr { font-weight: 700; color: #ff8a3d; margin-right: 4px; }
+#progressLong { margin-top: 8px; white-space: pre-line; }
+#progressLong.hidden { display: none; }

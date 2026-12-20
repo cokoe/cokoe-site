@@ -23,6 +23,28 @@ function mb(bytes) {
   return Math.round(bytes / 1024 / 1024);
 }
 
+function gb(bytes) {
+  return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1).replace(/\.0$/, '')}GB` : `${mb(bytes)}MB`;
+}
+
+// 내보내는 동안 휴대폰 화면이 꺼지지 않게 (지원하는 브라우저에서만)
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (_) { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && exportingNow) keepAwake(true);
+});
+let exportingNow = false;
+
 function fmtLen(sec) {
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
@@ -89,7 +111,8 @@ async function unmountCurrent() {
 async function run(args, { totalSeconds = 0, onProgress } = {}) {
   const f = await engine();
   logBuf = [];
-  progressFn = (sec) => onProgress && totalSeconds > 0 && onProgress(Math.max(0, Math.min(1, sec / totalSeconds)));
+  // 처음에 원본 시각이 섞여 들어와 100%로 튀는 값은 버린다
+  progressFn = (sec) => onProgress && totalSeconds > 0 && sec <= totalSeconds + 1 && onProgress(Math.max(0, Math.min(1, sec / totalSeconds)));
   let code;
   try {
     code = await f.exec(args);
@@ -168,8 +191,8 @@ async function probe(id) {
   if (!file) throw new Error('파일을 찾지 못했어요. 다시 골라 주세요.');
   if (file.size > LIMITS.maxBytes) {
     throw new Error(
-      `이 파일은 ${mb(file.size)}MB라서 웹앱에서는 열 수 없어요. 웹앱은 ${mb(LIMITS.maxBytes)}MB까지 다룰 수 있어요.\n` +
-      '긴 영상은 KoeCut 설치 프로그램(맥·윈도우)을 써 주세요.'
+      `이 파일은 ${gb(file.size)}라서 열 수 없어요. KoeCut은 ${gb(LIMITS.maxBytes)}까지 다룰 수 있어요.\n` +
+      '휴대폰 사진 앱이나 편집 앱에서 필요한 부분만 먼저 잘라 낸 뒤 열어 주세요.'
     );
   }
   await unmountCurrent();
@@ -257,16 +280,6 @@ function download(name) {
 async function exportJob(job) {
   try {
     const items = core.planItems(job);
-    const reLen = items.filter((it) => core.needsReencode(job, it)).reduce((t, it) => t + (it.end - it.start), 0);
-    if (reLen > LIMITS.maxReencodeSeconds + 0.05) {
-      return {
-        ok: false,
-        message:
-          `웹앱에서는 영상을 다시 만드는 작업('어디서나 열리게 다시 만들기'·'용량 줄이기'·영상 구간 자르기)을 ${fmtLen(LIMITS.maxReencodeSeconds)}까지만 할 수 있어요. (지금 ${fmtLen(reLen)})\n` +
-          '구간을 짧게 나누거나, 긴 영상은 KoeCut 설치 프로그램을 써 주세요.\n' +
-          "'파일형식만 바꾸기'와 소리만 뽑기는 길이 제한이 없어요.",
-      };
-    }
     const p = await ensureMounted();
     for (const r of results.values()) URL.revokeObjectURL(r.url);
     results = new Map();
@@ -278,19 +291,28 @@ async function exportJob(job) {
     const notes = [];
     job._totalLen = totalLen;
     let doneLen = 0;
+    const t0 = performance.now();
+    exportingNow = true;
+    keepAwake(true);
+    // 남은 시간 어림: 5초 넘게, 2% 넘게 진행된 뒤부터 지금까지의 빠르기로 계산
+    const etaOf = (overall) => {
+      const el = (performance.now() - t0) / 1000;
+      if (el < 5 || overall < 0.02) return null;
+      return Math.max(0, (el * (1 - overall)) / overall);
+    };
 
     for (let idx = 0; idx < items.length; idx++) {
       const it = items[idx];
       const len = Math.max(0.01, it.end - it.start);
-      const report = (v) => emit('export', { index: idx, count: items.length, item: v, overall: (doneLen + v * len) / totalLen });
+      const report = (v) => {
+        const overall = (doneLen + v * len) / totalLen;
+        emit('export', { index: idx, count: items.length, item: v, overall, eta: etaOf(overall) });
+      };
       let reencode = core.needsReencode(job, it);
       if (job.kind === 'video' && it.whole && job.video.mode === 'fast' && reencode) notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
       const out = `/out_${idx}.${ext}`;
       let r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
       if (r.code !== 0 && job.kind === 'video' && !reencode) {
-        if (len > LIMITS.maxReencodeSeconds) {
-          return { ok: false, message: "파일형식만 바꿔서는 열리지 않는 파일이라 '어디서나 열리게 다시 만들기'가 필요한데, 1분이 넘는 영상은 웹앱에서 할 수 없어요. KoeCut 설치 프로그램을 써 주세요." };
-        }
         notes.push('파일형식만 바꿔서는 열리지 않는 파일이라 어디서나 열리게 다시 만들었어요.');
         reencode = true;
         r = await run(core.buildArgs(job, it, p, out, { reencode, preset: 'ultrafast' }), { totalSeconds: len, onProgress: report });
@@ -315,7 +337,16 @@ async function exportJob(job) {
     if (!isTouch && results.size === 1) download([...results.keys()][0]);
     return { ok: true, outputs: [...results.keys()], notes: [...new Set(notes)] };
   } catch (e) {
-    return { ok: false, cancelled: !!e.cancelled, message: e.message || '변환 중 문제가 생겼어요.' };
+    const big = /memory|allocation|out of bounds/i.test(String(e && e.message));
+    return {
+      ok: false, cancelled: !!e.cancelled,
+      message: big
+        ? '기기 메모리가 모자라서 멈췄어요. 노트북·데스크톱에서 다시 해 보시거나, 구간을 나누거나 \'용량 줄이기\'로 결과를 가볍게 해 주세요.'
+        : (e.message || '변환 중 문제가 생겼어요.'),
+    };
+  } finally {
+    exportingNow = false;
+    keepAwake(false);
   }
 }
 

@@ -6,10 +6,15 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  // 웹앱 제한 (설치 프로그램에는 제한 없음)
+  // 웹앱 제한 (2026-12-21: 웹앱만으로 가기로 하고 1.5GB까지 연다. 오래 걸려도 됨)
   const WEB_LIMITS = {
-    maxBytes: 200 * 1024 * 1024,   // 파일 크기 200MB
-    maxReencodeSeconds: 60,        // 영상을 새로 만드는 작업은 합계 1분까지
+    maxBytes: 1.5 * 1024 * 1024 * 1024, // 파일 크기 1.5GB
+    maxReencodeSeconds: Infinity,       // 영상을 새로 만드는 길이 제한 없음 (예전: 1분)
+    // 휴대폰에서 '오래 걸리거나 무거운 작업'으로 보고 컴퓨터를 권하는 기준
+    phoneHeavyWork: 90,                 // 일의 양: 다시 만드는 영상 초 × 화면 넓이(720p=1). 720p 1분 30초쯤
+    phoneHeavyOutBytes: 600 * 1024 * 1024, // 결과 파일이 600MB를 넘을 것 같을 때 (휴대폰 메모리)
+    phoneHeavyFileBytes: 500 * 1024 * 1024, // 파일을 열 때 500MB가 넘으면 미리 한 번 알림
+    phoneLongEtaSeconds: 10 * 60,       // 하는 중에 남은 시간이 10분을 넘으면 알림
   };
 
   const AUDIO_FORMATS = {
@@ -307,8 +312,44 @@
     return job.video.mode === 'reencode' || job.video.mode === 'compress' || !it.whole || !canCopy(job.info, job.video.format);
   }
 
+  // 이 작업이 얼마나 무거운지 어림 (웹앱에서 휴대폰이면 컴퓨터를 권할지 정할 때 씀)
+  // work: 다시 만드는 영상 초 × 화면 넓이(720p를 1로), outBytes: 결과 파일 크기 어림
+  function estimateWork(job) {
+    const items = planItems(job);
+    const total = items.reduce((t, it) => t + Math.max(0.01, it.end - it.start), 0) || 1;
+    const dur = job.duration || total;
+    const v = job.info && job.info.video;
+    let work = 0;
+    let outBytes = 0;
+    for (const it of items) {
+      const len = Math.max(0.01, it.end - it.start);
+      if (job.kind === 'audio') {
+        const kbps = job.audio.format === 'wav' ? 1411 * ((job.audio.bitDepth || 16) / 16) : (job.audio.bitrate || 192);
+        outBytes += (kbps * 1000 * len) / 8;
+        continue;
+      }
+      const re = needsReencode(job, it);
+      if (job.video.mode === 'compress') {
+        const opts = { ...(job.video.compress || {}) };
+        if (opts.level === 'target') opts.targetMB = (opts.targetMB * len) / total;
+        const plan = compressPlan(job.info, len, opts, job.size, job.duration);
+        const px = plan.size ? plan.size.w * plan.size.h : 1280 * 720;
+        work += len * (px / (1280 * 720));
+        outBytes += plan.estimateBytes;
+      } else if (re) {
+        const px = v && v.width && v.height ? v.width * v.height : 1280 * 720;
+        work += len * (px / (1280 * 720));
+        outBytes += (Math.max(6000, (px / (1920 * 1080)) * 12000) * 1000 * len) / 8; // 빠른 설정이라 큼
+      } else {
+        outBytes += job.size ? (job.size * len) / dur : 0;
+      }
+    }
+    return { work, outBytes, totalSeconds: total };
+  }
+
   return {
     WEB_LIMITS,
+    estimateWork,
     AUDIO_FORMATS,
     VIDEO_FORMATS,
     parseProbe,
