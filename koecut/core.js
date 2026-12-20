@@ -147,6 +147,80 @@
     return job.kind === 'audio' ? AUDIO_FORMATS[job.audio.format].mime : VIDEO_FORMATS[job.video.format].mime;
   }
 
+  // ---------------------------------------------------------------- 용량 줄이기
+  // level: quality(화면 크기 그대로) · balanced(720p, 기본) · light(480p) · target(원하는 용량)
+  const COMPRESS = {
+    quality: { maxSide: 0, crf: 26, audio: 192, kbpsAt1080: 2600 },
+    balanced: { maxSide: 720, crf: 27, audio: 160, kbpsAt1080: 2600 },
+    light: { maxSide: 480, crf: 29, audio: 128, kbpsAt1080: 2600 },
+  };
+
+  // 화면 크기: 짧은 쪽을 maxSide 이하로 (키우지는 않는다)
+  function scaledSize(info, maxSide) {
+    const w = info && info.video && info.video.width;
+    const h = info && info.video && info.video.height;
+    if (!w || !h) return null;
+    if (!maxSide || Math.min(w, h) <= maxSide) return { w, h };
+    const k = maxSide / Math.min(w, h);
+    const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+    return { w: even(w * k), h: even(h * k) };
+  }
+
+  // 원하는 용량에 맞추려면 화면 크기를 얼마로 할지 (영상에 쓸 수 있는 kbps로 정함)
+  function sideForBitrate(kbps) {
+    if (kbps < 500) return 360;
+    if (kbps < 900) return 480;
+    if (kbps < 2200) return 720;
+    return 1080;
+  }
+
+  // 어떻게 만들지 정하기: 화면 크기, 영상·소리 설정, 예상 크기
+  function compressPlan(info, seconds, opts, srcBytes, srcDuration) {
+    const level = (opts && opts.level) || 'balanced';
+    seconds = Math.max(0.1, seconds || 0.1);
+    const srcKbps = srcBytes && srcDuration ? (srcBytes * 8) / 1000 / srcDuration : null;
+    if (level === 'target') {
+      const targetMB = Math.max(1, Number(opts.targetMB) || 50);
+      const totalKbps = (targetMB * 1024 * 1024 * 8 * 0.92) / 1000 / seconds; // 8% 여유
+      const audio = totalKbps > 600 ? 160 : totalKbps > 250 ? 128 : 96;
+      let video = Math.max(80, Math.floor(totalKbps - audio));
+      const size = scaledSize(info, sideForBitrate(video));
+      return {
+        level, size, audio,
+        video: { bitrate: video },
+        estimateBytes: Math.round(((video + audio) * 1000 * seconds) / 8),
+        tooSmall: totalKbps - audio < 150, // 너무 작게 잡으면 화질이 크게 떨어짐
+      };
+    }
+    const c = COMPRESS[level] || COMPRESS.balanced;
+    const size = scaledSize(info, c.maxSide);
+    // 어림값: 1080p 기준 kbps를 화면 넓이에 비례해 줄이고, 원본보다 크지는 않게
+    let kbps = c.kbpsAt1080;
+    if (size) kbps = c.kbpsAt1080 * Math.pow((size.w * size.h) / (1920 * 1080), 0.75);
+    if (level === 'light') kbps *= 0.8;
+    let total = kbps + c.audio;
+    if (srcKbps) total = Math.min(total, srcKbps * 0.9);
+    return {
+      level, size, audio: c.audio,
+      video: { crf: c.crf },
+      estimateBytes: Math.round((total * 1000 * seconds) / 8),
+    };
+  }
+
+  function compressArgs(plan, preset) {
+    const a = ['-map', '0:v:0?', '-map', '0:a:0?'];
+    if (plan.size) a.push('-vf', `scale=${plan.size.w}:${plan.size.h}:flags=lanczos`);
+    a.push('-c:v', 'libx264', '-preset', preset || 'faster', '-pix_fmt', 'yuv420p', '-profile:v', 'high');
+    if (plan.video.bitrate) {
+      const b = plan.video.bitrate;
+      a.push('-b:v', `${b}k`, '-maxrate', `${Math.round(b * 1.3)}k`, '-bufsize', `${b * 2}k`);
+    } else {
+      a.push('-crf', String(plan.video.crf));
+    }
+    a.push('-c:a', 'aac', '-b:a', `${plan.audio}k`);
+    return a;
+  }
+
   // 한 항목을 만드는 ffmpeg 명령 (입력·출력 경로만 바꿔 끼우면 된다)
   function buildArgs(job, it, input, output, { reencode = false, preset } = {}) {
     const len = Math.max(0.01, it.end - it.start);
@@ -157,13 +231,26 @@
       return [...pre, ...seek, '-i', input, ...limit, '-map', '0:a:0', '-vn', '-map_metadata', '-1', ...audioCodecArgs(job.audio), output];
     }
     const extra = reencode && (job.video.format === 'mp4' || job.video.format === 'mov') ? ['-movflags', '+faststart'] : [];
+    if (job.video.mode === 'compress') {
+      // 원하는 용량은 구간마다 길이에 비례해 나눠 준다
+      const opts = { ...(job.video.compress || {}) };
+      if (opts.level === 'target' && job._totalLen) opts.targetMB = (opts.targetMB * len) / job._totalLen;
+      const plan = compressPlan(job.info, len, opts, job.size, job.duration);
+      return [...pre, ...seek, '-i', input, ...limit, ...compressArgs(plan, preset && preset !== 'ultrafast' ? preset : (preset === 'ultrafast' ? 'veryfast' : 'faster')), ...extra, output];
+    }
     return [...pre, ...seek, '-i', input, ...limit, ...videoArgs(reencode, preset), ...extra, output];
+  }
+
+  // 결과 파일 이름 (확장자 빼고)
+  function outName(job, base, it) {
+    const suffix = job.kind === 'video' && job.video.mode === 'compress' ? '_가볍게' : '';
+    return (it.whole ? base : `${base}_${it.label}`) + suffix;
   }
 
   // 영상을 새로 만들어야 하는지 (구간을 자르거나, 사용자가 골랐거나, 그대로 옮길 수 없을 때)
   function needsReencode(job, it) {
     if (job.kind !== 'video') return false;
-    return job.video.mode === 'reencode' || !it.whole || !canCopy(job.info, job.video.format);
+    return job.video.mode === 'reencode' || job.video.mode === 'compress' || !it.whole || !canCopy(job.info, job.video.format);
   }
 
   return {
@@ -180,5 +267,9 @@
     outMime,
     buildArgs,
     needsReencode,
+    compressPlan,
+    outName,
+    compressArgs,
+    scaledSize,
   };
 });

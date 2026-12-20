@@ -280,6 +280,7 @@ function fillRow(row, r) {
   if (document.activeElement !== st) st.value = fmt(r.start);
   if (document.activeElement !== en) en.value = fmt(r.end);
   row.querySelector('.len').textContent = fmtLen(r.end - r.start);
+  updateCompress();
 }
 
 function updateRow(r) {
@@ -503,8 +504,62 @@ function readAudioOpts() {
 function readVideoOpts() {
   settings.video.format = $('vFormat').value;
   settings.video.mode = $('vMode').value;
+  const t = parseFloat(String($('cTarget').value).replace(',', '.'));
+  settings.video.compress = {
+    level: $('cLevel').value,
+    targetMB: isFinite(t) && t > 0 ? t : (settings.video.compress && settings.video.compress.targetMB) || 50,
+  };
   koe.setSettings(settings);
   updateTarget();
+}
+
+function fmtMB(bytes) {
+  const mb = bytes / 1024 / 1024;
+  if (mb >= 1024) return (mb / 1024).toFixed(1) + 'GB';
+  return (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + 'MB';
+}
+
+// 용량 줄이기 칸 보이기·예상 크기 계산
+function updateCompress() {
+  const on = settings.kind === 'video' && settings.video.mode === 'compress';
+  const c = settings.video.compress || { level: 'balanced', targetMB: 50 };
+  document.querySelectorAll('.compress-only').forEach((el) => el.classList.toggle('hide', !on));
+  $('cTargetWrap').classList.toggle('hide', !on || c.level !== 'target');
+  const est = $('cEstimate');
+  est.classList.remove('warn');
+  if (!on || !media || !window.KoeCore) { est.textContent = ''; return; }
+  const parts = segs.size
+    ? sortedSegs().map((s) => Math.max(0.01, Math.min(s.region.end, media.duration) - s.region.start))
+    : [media.duration];
+  const total = parts.reduce((a, b) => a + b, 0) || 1;
+  let bytes = 0;
+  let tooSmall = false;
+  let size = null;
+  for (const len of parts) {
+    const opts = { ...c };
+    if (c.level === 'target') opts.targetMB = (c.targetMB * len) / total;
+    const plan = window.KoeCore.compressPlan(media, len, opts, media.size, media.duration);
+    bytes += plan.estimateBytes;
+    tooSmall = tooSmall || plan.tooSmall;
+    size = plan.size;
+  }
+  const src = segs.size ? (media.size * total) / media.duration : media.size;
+  const res = size ? ` · 화면 ${size.w}×${size.h}` : '';
+  const head = c.level === 'target' ? '목표 크기' : '예상 크기';
+  est.textContent = `${head}: 약 ${fmtMB(bytes)} (지금 ${fmtMB(src)})${res}` + (c.level === 'target' ? '' : ' — 영상에 따라 달라지는 어림값이에요');
+  if (c.level === 'target' && c.targetMB < 1) {
+    est.textContent += '\n1MB보다 작게는 만들 수 없어서 1MB로 맞춰요.';
+    est.classList.add('warn');
+  } else if (tooSmall) {
+    est.textContent += '\n목표 용량이 너무 작아서 화질이 많이 떨어질 수 있어요.';
+    est.classList.add('warn');
+  }
+  if (bytes >= src * 0.75) {
+    est.textContent += c.level === 'target'
+      ? '\n지금 파일이 이미 목표보다 작거나 비슷해서, 줄일 필요가 없을 수 있어요.'
+      : '\n지금 파일이 이미 가벼운 편이라 많이 줄지 않을 수 있어요.';
+    est.classList.add('warn');
+  }
 }
 
 function setKind(kind) {
@@ -526,6 +581,7 @@ function updateTarget() {
   $('outDir').textContent = outDir();
   $('outDir').title = outDir();
   $('vNote').classList.toggle('hidden', !(n && settings.kind === 'video' && settings.video.mode === 'fast'));
+  updateCompress();
 }
 
 function hideResult() {
@@ -563,6 +619,7 @@ async function doExport() {
     baseName: media.base,
     duration: media.duration,
     info: { video: media.video, audio: media.audio },
+    size: media.size,
     kind: settings.kind,
     audio: { ...settings.audio },
     video: { ...settings.video },
@@ -648,7 +705,8 @@ function bind() {
     b.addEventListener('click', () => !b.disabled && setKind(b.dataset.kind)));
   $('aFormat').addEventListener('change', () => { fillQuality(); readAudioOpts(); });
   for (const id of ['aQuality', 'aRate', 'aChannels']) $(id).addEventListener('change', readAudioOpts);
-  for (const id of ['vFormat', 'vMode']) $(id).addEventListener('change', readVideoOpts);
+  for (const id of ['vFormat', 'vMode', 'cLevel']) $(id).addEventListener('change', readVideoOpts);
+  $('cTarget').addEventListener('input', readVideoOpts);
 
   $('btnPickDir').addEventListener('click', async () => {
     const d = await koe.pickFolder(outDir());
@@ -764,6 +822,8 @@ async function init() {
   $('aChannels').value = String(settings.audio.channels || 0);
   $('vFormat').value = settings.video.format;
   $('vMode').value = settings.video.mode;
+  $('cLevel').value = (settings.video.compress && settings.video.compress.level) || 'balanced';
+  $('cTarget').value = String((settings.video.compress && settings.video.compress.targetMB) || 50);
   setKind(settings.kind);
   renderList();
 }

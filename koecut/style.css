@@ -309,6 +309,10 @@ input[type=text].bad { border-color: var(--danger); }
 .opts label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .opts select { width: 100%; }
 .opts label.wide { grid-column: 1 / -1; }
+.opts .compress-only.hide { display: none; }
+.opts input[type=text] { width: 100%; }
+.note.estimate { color: var(--accent-2); font-weight: 600; font-size: 12.5px; white-space: pre-line; }
+.note.estimate.warn { color: #ffb4a0; }
 .note { color: var(--muted); font-size: 12px; margin: 0; grid-column: 1 / -1; }
 
 .target {

@@ -145,8 +145,21 @@
             <select id="vMode">
               <option value="fast">파일형식만 바꾸기 — 몇 초면 끝, 화질 그대로</option>
               <option value="reencode">어디서나 열리게 다시 만들기 — 몇 분 걸림, 휴대폰·카톡에서도 잘 열림</option>
+              <option value="compress">용량 줄이기 — 보내기 좋게 가볍게</option>
             </select>
           </label>
+          <label class="wide compress-only">얼마나 줄일까요?
+            <select id="cLevel">
+              <option value="quality">화질 우선 — 화면 크기 그대로, 용량 절반~3분의 1</option>
+              <option value="balanced">보내기 좋게 — 720p, 용량 5분의 1 안팎 (추천)</option>
+              <option value="light">최대한 가볍게 — 480p, 용량 10분의 1 안팎</option>
+              <option value="target">원하는 용량 정하기</option>
+            </select>
+          </label>
+          <label class="compress-only" id="cTargetWrap">목표 용량 (MB)
+            <input type="text" id="cTarget" inputmode="decimal" placeholder="예: 50" />
+          </label>
+          <p class="note compress-only estimate" id="cEstimate"></p>
           <p class="note" id="vNote">구간을 자를 때는 정확한 위치에서 자르려고 자동으로 '어디서나 열리게 다시 만들기'로 해요.</p>
         </div>
 

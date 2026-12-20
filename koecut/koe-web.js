@@ -117,7 +117,7 @@ function loadSettings() {
   const defaults = {
     kind: 'audio',
     audio: { format: 'mp3', bitrate: 320, sampleRate: 0, channels: 0, bitDepth: 16 },
-    video: { format: 'mp4', mode: 'fast' },
+    video: { format: 'mp4', mode: 'fast', compress: { level: 'balanced', targetMB: 50 } },
   };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
@@ -125,7 +125,7 @@ function loadSettings() {
       ...defaults,
       ...saved,
       audio: { ...defaults.audio, ...(saved.audio || {}) },
-      video: { ...defaults.video, ...(saved.video || {}) },
+      video: { ...defaults.video, ...(saved.video || {}), compress: { ...defaults.video.compress, ...((saved.video || {}).compress || {}) } },
     };
   } catch (_) {
     return defaults;
@@ -262,8 +262,8 @@ async function exportJob(job) {
       return {
         ok: false,
         message:
-          `웹앱에서는 영상을 '어디서나 열리게 다시 만들기'를 ${fmtLen(LIMITS.maxReencodeSeconds)}까지만 할 수 있어요. (지금 ${fmtLen(reLen)})\n` +
-          '영상 구간을 자를 때도 이 방식으로 만들어져요. 구간을 짧게 나누거나, 긴 영상은 KoeCut 설치 프로그램을 써 주세요.\n' +
+          `웹앱에서는 영상을 다시 만드는 작업('어디서나 열리게 다시 만들기'·'용량 줄이기'·영상 구간 자르기)을 ${fmtLen(LIMITS.maxReencodeSeconds)}까지만 할 수 있어요. (지금 ${fmtLen(reLen)})\n` +
+          '구간을 짧게 나누거나, 긴 영상은 KoeCut 설치 프로그램을 써 주세요.\n' +
           "'파일형식만 바꾸기'와 소리만 뽑기는 길이 제한이 없어요.",
       };
     }
@@ -276,6 +276,7 @@ async function exportJob(job) {
     const mime = core.outMime(job);
     const totalLen = items.reduce((t, it) => t + Math.max(0.01, it.end - it.start), 0) || 1;
     const notes = [];
+    job._totalLen = totalLen;
     let doneLen = 0;
 
     for (let idx = 0; idx < items.length; idx++) {
@@ -299,9 +300,13 @@ async function exportJob(job) {
         return { ok: false, message: '변환 중 문제가 생겼어요.', detail: r.log.split('\n').filter(Boolean).slice(-6).join('\n') };
       }
       const data = await readOut(out);
-      let name = `${it.whole ? base : `${base}_${it.label}`}.${ext}`;
-      for (let n = 2; results.has(name); n++) name = `${it.whole ? base : `${base}_${it.label}`}_${n}.${ext}`;
+      const stem = core.outName(job, base, it);
+      let name = `${stem}.${ext}`;
+      for (let n = 2; results.has(name); n++) name = `${stem}_${n}.${ext}`;
       const blob = new Blob([data], { type: mime });
+      if (job.kind === 'video' && job.video.mode === 'compress' && job.size && job.duration && blob.size >= (job.size * len) / job.duration * 0.95) {
+        notes.push('원본이 이미 가벼워서 거의 줄지 않았어요. 원본을 그대로 쓰셔도 돼요.');
+      }
       results.set(name, { url: URL.createObjectURL(blob), blob });
       doneLen += len;
     }
