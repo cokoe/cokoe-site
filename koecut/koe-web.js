@@ -387,6 +387,26 @@ function cleanPieces(t) {
   return out.trim();
 }
 
+// 한 화면에 최대 7낱말: 넘으면 나눠서 시간도 글자 수 비율로 나눈다 (서버가 이미 나눠 보내지만 한 번 더)
+const MAX_WORDS = 7;
+function splitCue(c) {
+  const words = String(c.t || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= MAX_WORDS) return [c];
+  const n = Math.ceil(words.length / MAX_WORDS);
+  const per = Math.ceil(words.length / n);
+  const groups = [];
+  for (let i = 0; i < words.length; i += per) groups.push(words.slice(i, i + per).join(' '));
+  const total = groups.reduce((t, g) => t + g.length, 0) || 1;
+  const out = [];
+  let t = c.s;
+  groups.forEach((g, i) => {
+    const e = i === groups.length - 1 ? c.e : t + ((c.e - c.s) * g.length) / total;
+    out.push({ s: Math.round(t * 100) / 100, e: Math.round(e * 100) / 100, t: g });
+    t = e;
+  });
+  return out;
+}
+
 async function subsLeft() {
   const j = await subsFetch(null, { check: 1 });
   return j.leftSec;
@@ -422,7 +442,9 @@ async function makeSubs(job, lang, onStatus) {
       onStatus && onStatus(`받아쓰는 중… (${done + 1}/${parts.length}) · ${fmtLen(len)}짜리 소리는 보통 ${fmtLen(Math.max(10, len * 0.4))}쯤 걸려요`);
       const j = await subsFetch(flac, { lang });
       leftSec = j.leftSec;
-      for (const c of j.cues || []) cues.push({ s: c.s + offset, e: c.e + offset, t: cleanPieces(c.t), at: p.start + c.s });
+      for (const c0 of j.cues || []) {
+        for (const c of splitCue({ s: c0.s, e: c0.e, t: cleanPieces(c0.t) })) cues.push({ s: c.s + offset, e: c.e + offset, t: c.t, at: p.start + c.s });
+      }
       offset += len;
       done++;
     }
