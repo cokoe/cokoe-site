@@ -304,6 +304,8 @@ input[type=text].bad { border-color: var(--danger); }
 }
 .seg-ctrl button.on { background: var(--panel-2); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
 .seg-ctrl button:disabled { opacity: .35; cursor: default; }
+.seg-ctrl.small { flex: 1; margin-bottom: 0; }
+.seg-ctrl.small button { padding: 5px 6px; font-size: 12.5px; }
 
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 14px; }
 .opts label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12.5px; font-weight: 600; }

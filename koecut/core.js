@@ -128,6 +128,12 @@
 
   // 내보낼 목록: 구간이 없으면 파일 전체 하나
   function planItems(job) {
+    // 구간 여러 개를 하나로 이어 붙이기: 항목 하나로 만들고, 길이는 구간 길이의 합
+    if (job.join && job.segments && job.segments.length > 1) {
+      const parts = job.segments.map((s) => ({ start: s.start, end: s.end }));
+      const total = parts.reduce((t, p) => t + Math.max(0.01, p.end - p.start), 0);
+      return [{ start: 0, end: total, label: '이어붙임', whole: false, joined: true, parts }];
+    }
     if (job.segments && job.segments.length) {
       return job.segments.map((s, i) => ({
         start: s.start,
@@ -222,9 +228,57 @@
   }
 
   // 한 항목을 만드는 ffmpeg 명령 (입력·출력 경로만 바꿔 끼우면 된다)
+  // 이어 붙이기: 구간마다 잘라 낸 뒤 순서대로 붙인다. 이음매에서 '틱' 소리가 나지 않게 앞뒤를 아주 짧게(0.01초) 부드럽게 한다
+  function joinFilter(parts, withVideo, withAudio) {
+    const f = [];
+    const ins = [];
+    parts.forEach((p, i) => {
+      const s = p.start.toFixed(3);
+      const e = p.end.toFixed(3);
+      const len = Math.max(0.02, p.end - p.start);
+      if (withVideo) {
+        f.push(`[0:v:0]trim=start=${s}:end=${e},setpts=PTS-STARTPTS[v${i}]`);
+        ins.push(`[v${i}]`);
+      }
+      if (withAudio) {
+        f.push(`[0:a:0]atrim=start=${s}:end=${e},asetpts=PTS-STARTPTS,afade=t=in:d=0.01,afade=t=out:st=${(len - 0.01).toFixed(3)}:d=0.01[a${i}]`);
+        ins.push(`[a${i}]`);
+      }
+    });
+    f.push(`${ins.join('')}concat=n=${parts.length}:v=${withVideo ? 1 : 0}:a=${withAudio ? 1 : 0}${withVideo ? '[jv]' : ''}${withAudio ? '[ja]' : ''}`);
+    return f;
+  }
+
+  function buildJoinedArgs(job, it, input, output, pre, preset) {
+    const len = Math.max(0.01, it.end - it.start);
+    if (job.kind === 'audio') {
+      const fc = joinFilter(it.parts, false, true).join(';');
+      return [...pre, '-i', input, '-filter_complex', fc, '-map', '[ja]', '-map_metadata', '-1', ...audioCodecArgs(job.audio), output];
+    }
+    const hasAudio = !!(job.info && job.info.audio);
+    const f = joinFilter(it.parts, true, hasAudio);
+    let vOut = '[jv]';
+    let enc;
+    if (job.video.mode === 'compress') {
+      const opts = { ...(job.video.compress || {}) };
+      const plan = compressPlan(job.info, len, opts, job.size, job.duration);
+      if (plan.size) { f.push(`[jv]scale=${plan.size.w}:${plan.size.h}:flags=lanczos[jvs]`); vOut = '[jvs]'; }
+      enc = ['-c:v', 'libx264', '-preset', preset === 'ultrafast' ? 'veryfast' : (preset || 'faster'), '-pix_fmt', 'yuv420p'];
+      if (plan.video.bitrate) enc.push('-b:v', `${plan.video.bitrate}k`, '-maxrate', `${Math.round(plan.video.bitrate * 1.3)}k`, '-bufsize', `${plan.video.bitrate * 2}k`);
+      else enc.push('-crf', String(plan.video.crf));
+      enc.push('-c:a', 'aac', '-b:a', `${plan.audio}k`);
+    } else {
+      enc = ['-c:v', 'libx264', '-preset', preset || 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k'];
+    }
+    const maps = ['-map', vOut, ...(hasAudio ? ['-map', '[ja]'] : [])];
+    const extra = job.video.format === 'mp4' || job.video.format === 'mov' ? ['-movflags', '+faststart'] : [];
+    return [...pre, '-i', input, '-filter_complex', f.join(';'), ...maps, ...enc, ...extra, output];
+  }
+
   function buildArgs(job, it, input, output, { reencode = false, preset } = {}) {
     const len = Math.max(0.01, it.end - it.start);
     const pre = ['-hide_banner', '-nostdin', '-y'];
+    if (it.joined) return buildJoinedArgs(job, it, input, output, pre, preset);
     const seek = it.whole ? [] : ['-ss', it.start.toFixed(3)];
     const limit = it.whole ? [] : ['-t', len.toFixed(3)];
     if (job.kind === 'audio') {

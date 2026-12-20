@@ -577,7 +577,13 @@ function outDir() {
 
 function updateTarget() {
   const n = segs.size;
-  $('targetText').textContent = n ? `구간 ${n}개 (하나씩 따로 저장)` : '파일 전체';
+  const join = !!settings.join && n > 1;
+  $('joinLine').classList.toggle('hidden', n < 2);
+  document.querySelectorAll('#joinCtrl button').forEach((b) => b.classList.toggle('on', (b.dataset.join === '1') === !!settings.join));
+  $('targetText').textContent = !n ? '파일 전체'
+    : n === 1 ? '구간 1개'
+    : join ? `구간 ${n}개 → 이어 붙여 파일 1개 (시간 순서대로)`
+    : `구간 ${n}개 → 파일 ${n}개`;
   $('outDir').textContent = outDir();
   $('outDir').title = outDir();
   $('vNote').classList.toggle('hidden', !(n && settings.kind === 'video' && settings.video.mode === 'fast'));
@@ -624,6 +630,7 @@ async function doExport() {
     audio: { ...settings.audio },
     video: { ...settings.video },
     segments,
+    join: !!settings.join && segments.length > 1,
   };
   if (job.audio.sampleRate === 0) delete job.audio.sampleRate;
   if (job.audio.channels === 0) delete job.audio.channels;
@@ -707,6 +714,13 @@ function bind() {
   for (const id of ['aQuality', 'aRate', 'aChannels']) $(id).addEventListener('change', readAudioOpts);
   for (const id of ['vFormat', 'vMode', 'cLevel']) $(id).addEventListener('change', readVideoOpts);
   $('cTarget').addEventListener('input', readVideoOpts);
+
+  document.querySelectorAll('#joinCtrl button').forEach((b) =>
+    b.addEventListener('click', () => {
+      settings.join = b.dataset.join === '1';
+      koe.setSettings(settings);
+      updateTarget();
+    }));
 
   $('btnPickDir').addEventListener('click', async () => {
     const d = await koe.pickFolder(outDir());
