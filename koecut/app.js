@@ -1060,7 +1060,9 @@ async function runSubs() {
     subsTab = 0;
     renderSubs();
     const n = r.items.reduce((t, it) => t + it.cues.length, 0);
-    subsStatus(`자막 ${n}줄을 만들었어요. 틀린 글자는 바로 고칠 수 있어요. 시간을 누르면 그 자리를 들려줘요.`);
+    subsStatus(n
+      ? `자막 ${n}줄을 만들었어요. 틀린 글자는 바로 고칠 수 있어요. 시간을 누르면 그 자리를 들려줘요.`
+      : '알아들은 말이 없어요. 말하는 언어가 맞는지, 말소리가 들어 있는지 확인해 주세요.', !n);
     $('subsLeft').textContent = `오늘 남은 자막 시간 ${Math.floor(r.leftSec / 60)}분`;
   } catch (e) {
     if (e && e.code === 'login') { $('subsConsent').classList.remove('hidden'); $('btnSubsYes').textContent = '구글로 로그인'; }
