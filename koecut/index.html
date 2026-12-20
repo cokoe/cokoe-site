@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' blob: data:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob: https://*.googleusercontent.com; frame-src https://cokoe-kr.firebaseapp.com https://accounts.google.com; connect-src 'self' blob: data: https://*.googleapis.com https://koecut-subs-1026364918133.asia-northeast3.run.app" />
   <title>KoeCut — 목소리만 뽑고, 자르고, 바꾸기</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1115" />
@@ -218,9 +218,43 @@
         </div>
 
         <div class="error hidden" id="errorBox"></div>
+
+        <!-- 자막 (웹앱만) -->
+        <div class="subs web-only" id="subsBox">
+          <div class="subs-head">
+            <h3>자막 만들기</h3>
+            <span class="subs-user" id="subsUser"></span>
+          </div>
+          <p class="note">영상 속 말소리를 받아써서 자막 파일(.srt)로 만들어요. 고른 구간이 있으면 내보낼 파일과 똑같이 맞춰요.</p>
+          <div class="subs-row">
+            <select id="subsLang" aria-label="말하는 언어">
+              <option value="ko-KR">한국어</option>
+              <option value="en-US">영어</option>
+              <option value="ja-JP">일본어</option>
+            </select>
+            <button class="btn accent" id="btnSubs">자막 만들기</button>
+          </div>
+          <div class="subs-consent hidden" id="subsConsent">
+            <p>자막을 만들 때는 <b>영상은 보내지 않고 소리만</b> 구글 음성 인식으로 보내 받아써요. 받아쓰기가 끝나면 서버에서 바로 지워요.<br>구글 계정으로 로그인해야 하고, <b>1인 하루 20분</b>까지 쓸 수 있어요. (시험 기간 무료)</p>
+            <div class="subs-row">
+              <button class="btn small" id="btnSubsNo">취소</button>
+              <button class="btn small accent" id="btnSubsYes">동의하고 구글로 로그인</button>
+            </div>
+          </div>
+          <div class="subs-status hidden" id="subsStatus"></div>
+          <div class="subs-result hidden" id="subsResult">
+            <div class="subs-tabs" id="subsTabs"></div>
+            <ol class="subs-list" id="subsList"></ol>
+            <div class="subs-row">
+              <button class="btn small accent" id="btnSrt">.srt 받기</button>
+              <button class="btn small" id="btnSubsCopy">글자만 복사</button>
+            </div>
+            <p class="note" id="subsLeft"></p>
+          </div>
+        </div>
       </div>
     </section>
-    <p class="privacy small">파일은 인터넷에 올라가지 않고 내 기기 안에서만 처리돼요. 본인 출연분이나 권리가 있는 파일에만 써 주세요.<span class="web-only-inline"> · <a href="LICENSES.txt" target="_blank">오픈소스 안내</a></span></p>
+    <p class="privacy small">파일은 인터넷에 올라가지 않고 내 기기 안에서만 처리돼요<span class="web-only-inline">(자막 만들기만 소리를 받아쓰기 서버로 보내요)</span>. 본인 출연분이나 권리가 있는 파일에만 써 주세요.<span class="web-only-inline"> · <a href="LICENSES.txt" target="_blank">오픈소스 안내</a></span></p>
   </main>
 
   <div class="drag-cover hidden" id="dragCover"><div>여기에 놓으세요</div></div>

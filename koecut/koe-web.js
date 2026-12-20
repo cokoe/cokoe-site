@@ -206,6 +206,119 @@ async function chipConvert(job, it, len, report) {
   return new Uint8Array(target.buffer);
 }
 
+// ------------------------------------------------------------------ 자막 (2026-12-21)
+// 영상에서 '소리만' 16kHz 한 채널 FLAC으로 뽑아 자막 서버(koecut-subs, 구글 음성 인식)로 보낸다.
+// 구글 로그인(Co.Casting과 같은 COKOE 계정)이 필요하고, 1인 하루 20분까지. 서버는 받아쓴 뒤 소리를 바로 지운다.
+
+const SUBS_URL = 'https://koecut-subs-1026364918133.asia-northeast3.run.app';
+const FB_VERSION = '11.0.2';
+const FB_CONFIG = {
+  apiKey: 'AIzaSyDOQRAJ_WKeTD64tD8hEAcTkzaH4is0oP8',
+  authDomain: 'cokoe-kr.firebaseapp.com',
+  projectId: 'cokoe-kr',
+  storageBucket: 'cokoe-kr.firebasestorage.app',
+  messagingSenderId: '1026364918133',
+  appId: '1:1026364918133:web:9a6f4fb6bd4519203eeb3c',
+};
+let fb = null;        // { authM, auth }
+let fbLoading = null;
+const authListeners = new Set();
+
+async function firebase() {
+  if (fb) return fb;
+  if (fbLoading) return fbLoading;
+  fbLoading = (async () => {
+    const CDN = `https://www.gstatic.com/firebasejs/${FB_VERSION}/`;
+    const [appM, authM] = await Promise.all([import(CDN + 'firebase-app.js'), import(CDN + 'firebase-auth.js')]);
+    const app = appM.initializeApp(FB_CONFIG, 'koecut');
+    const auth = authM.getAuth(app);
+    authM.onAuthStateChanged(auth, (u) => authListeners.forEach((fn) => fn(u ? { email: u.email, name: u.displayName } : null)));
+    fb = { authM, auth };
+    return fb;
+  })();
+  try { return await fbLoading; } finally { fbLoading = null; }
+}
+
+// 로그인 창은 누르는 순간 바로 열어야(휴대폰이 막지 않게) 하므로, 미리 불러 둔 상태에서만 부른다
+function signIn() {
+  if (!fb) return Promise.reject(new Error('잠깐만요, 로그인 준비 중이에요. 다시 눌러 주세요.'));
+  return fb.authM.signInWithPopup(fb.auth, new fb.authM.GoogleAuthProvider()).then((r) => ({ email: r.user.email }));
+}
+
+// 내 컴퓨터 시험 때만(127.0.0.1 + ?subsTest) 로그인 없이 가짜 열쇠를 쓴다
+const SUBS_TEST = location.hostname === '127.0.0.1' && new URLSearchParams(location.search).has('subsTest');
+
+async function subsFetch(body, query) {
+  const u = fb && fb.auth.currentUser;
+  if (!u && !SUBS_TEST) { const e = new Error('로그인이 필요해요.'); e.code = 'login'; throw e; }
+  const token = SUBS_TEST ? 'test' : await u.getIdToken();
+  const res = await fetch(`${SUBS_URL}/?${new URLSearchParams(query || {})}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
+    body: body || new Uint8Array(0),
+  });
+  let j = {};
+  try { j = await res.json(); } catch (_) {}
+  if (!res.ok) {
+    const e = new Error(
+      res.status === 429
+        ? (j.error === 'month' ? '이번 달 자막 시간이 모두 찼어요. 다음 달에 다시 써 주세요.'
+          : `오늘 쓸 수 있는 자막 시간이 모자라요. (남은 시간 ${Math.floor((j.leftSec || 0) / 60)}분 ${(j.leftSec || 0) % 60}초 · 필요한 시간 ${Math.ceil((j.needSec || 0) / 60)}분)\n구간을 짧게 고르거나 내일 다시 해 주세요.`)
+        : res.status === 401 ? '로그인이 풀렸어요. 다시 로그인해 주세요.'
+        : j.error === 'too long' ? '한 번에 20분까지만 자막을 만들 수 있어요. 구간을 나눠 주세요.'
+        : '자막 서버에서 문제가 생겼어요. 잠시 뒤 다시 해 주세요.'
+    );
+    e.code = res.status === 401 ? 'login' : res.status === 429 ? 'quota' : 'server';
+    e.detail = j.error;
+    throw e;
+  }
+  return j;
+}
+
+async function subsLeft() {
+  const j = await subsFetch(null, { check: 1 });
+  return j.leftSec;
+}
+
+// job: 내보내기와 같은 모양(구간·이어 붙이기 포함). 결과 파일마다 자막을 만든다
+// 돌려주는 값: [{ stem, cues: [{ s, e, t, at }] }]  — s·e는 결과 파일 기준 시각, at은 원본 기준 시각(파형으로 이동할 때)
+async function makeSubs(job, lang, onStatus) {
+  const items = core.planItems(job);
+  const parts = [];
+  for (const it of items) for (const p of (it.joined ? it.parts : [{ start: it.start, end: it.end }])) parts.push(p);
+  const need = parts.reduce((t, p) => t + Math.ceil(Math.max(0.1, p.end - p.start)), 0);
+  const left = await subsLeft();
+  if (need > left) {
+    const e = new Error(`오늘 쓸 수 있는 자막 시간이 모자라요. (남은 시간 ${Math.floor(left / 60)}분 · 필요한 시간 ${Math.ceil(need / 60)}분)\n구간을 짧게 고르거나 내일 다시 해 주세요.`);
+    e.code = 'quota';
+    throw e;
+  }
+  const src = await ensureMounted();
+  const base = core.sanitizeName(job.baseName) || 'KoeCut';
+  const out = [];
+  let done = 0, leftSec = left;
+  for (const it of items) {
+    const ps = it.joined ? it.parts : [{ start: it.start, end: it.end }];
+    const cues = [];
+    let offset = 0;
+    for (const p of ps) {
+      const len = Math.max(0.1, p.end - p.start);
+      onStatus && onStatus(`소리를 뽑는 중… (${done + 1}/${parts.length})`);
+      const r = await run(['-hide_banner', '-ss', p.start.toFixed(3), '-t', len.toFixed(3), '-i', src, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-sample_fmt', 's16', '-c:a', 'flac', '/subs.flac']);
+      if (r.code !== 0) throw new Error('소리를 뽑지 못했어요.');
+      const flac = await readOut('/subs.flac');
+      onStatus && onStatus(`받아쓰는 중… (${done + 1}/${parts.length}) · ${fmtLen(len)}짜리 소리는 보통 ${fmtLen(Math.max(10, len * 0.4))}쯤 걸려요`);
+      const j = await subsFetch(flac, { lang });
+      leftSec = j.leftSec;
+      for (const c of j.cues || []) cues.push({ s: c.s + offset, e: c.e + offset, t: c.t, at: p.start + c.s });
+      offset += len;
+      done++;
+    }
+    out.push({ stem: core.outName(job, base, it), cues });
+  }
+  return { items: out, leftSec };
+}
+
 // ------------------------------------------------------------------ 설정
 
 function loadSettings() {
@@ -455,6 +568,14 @@ window.koe = {
   isTouch,
   // 이 작업을 칩으로 할 수 있는지 (휴대폰에서 '오래 걸림' 판단에 씀)
   hasChip: () => chipOk === true,
+  subs: {
+    prepare: () => firebase().then(() => true).catch(() => false),   // 파일을 열 때 미리 불러 둔다
+    onUser: (fn) => { authListeners.add(fn); if (fb) fn(fb.auth.currentUser ? { email: fb.auth.currentUser.email } : null); return () => authListeners.delete(fn); },
+    signIn,
+    signOut: () => fb && fb.authM.signOut(fb.auth),
+    left: subsLeft,
+    make: makeSubs,
+  },
   usesChip: (job) => chipOk === true && core.planItems(job).every((it) => chipEligible(job, it)),
   limits: LIMITS,
   getSettings: async () => loadSettings(),

@@ -435,6 +435,8 @@ async function openFile(file) {
 
   showWork();
   hideResult();
+  subsData = null;
+  if ($('subsResult')) { renderSubs(); subsStatus(''); }
   if (ws) ws.pause();
   clearSegments();
   $('waveLoading').classList.remove('hidden');
@@ -724,10 +726,8 @@ function showPcAddress() {
   $('pcAdvice').classList.remove('hidden');
 }
 
-async function doExport() {
-  if (!media || exporting) return;
-  hideResult();
-  if (ws.isPlaying()) ws.pause();
+// 지금 화면에서 고른 것으로 작업 내용(구간·형식·이어 붙이기)을 만든다 — 내보내기와 자막이 함께 쓴다
+function currentJob() {
   const segments = sortedSegs().map((s) => ({
     start: s.region.start,
     end: Math.min(s.region.end, media.duration),
@@ -748,6 +748,14 @@ async function doExport() {
   };
   if (job.audio.sampleRate === 0) delete job.audio.sampleRate;
   if (job.audio.channels === 0) delete job.audio.channels;
+  return job;
+}
+
+async function doExport() {
+  if (!media || exporting || subsBusy) return;
+  hideResult();
+  if (ws.isPlaying()) ws.pause();
+  const job = currentJob();
 
   // 휴대폰에서 오래 걸리거나 무거운 작업이면 먼저 컴퓨터를 권한다
   phoneAcked = false;
@@ -968,6 +976,150 @@ function bind() {
   window.addEventListener('resize', () => applyZoom());
 }
 
+// ------------------------------------------------------------------ 자막 (웹앱)
+
+const SUBS_OK_KEY = 'koecut-subs-consent-v1';
+let subsBusy = false;
+let subsUser = null;
+let subsData = null;   // [{ stem, cues }]
+let subsTab = 0;
+
+function subsStatus(text, err) {
+  const el = $('subsStatus');
+  el.textContent = text || '';
+  el.classList.toggle('err', !!err);
+  el.classList.toggle('hidden', !text);
+}
+function srtTime(t) {
+  const ms = Math.max(0, Math.round(t * 1000));
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+}
+function renderSubsUser() {
+  const el = $('subsUser');
+  el.innerHTML = '';
+  if (!subsUser) return;
+  el.textContent = subsUser.email || '로그인됨';
+  const a = document.createElement('a');
+  a.href = '#';
+  a.textContent = '로그아웃';
+  a.onclick = (e) => { e.preventDefault(); koe.subs.signOut(); };
+  el.appendChild(a);
+}
+function renderSubs() {
+  if (!subsData) { $('subsResult').classList.add('hidden'); return; }
+  const tabs = $('subsTabs');
+  tabs.innerHTML = '';
+  if (subsData.length > 1) {
+    subsData.forEach((it, i) => {
+      const b = document.createElement('button');
+      b.textContent = it.stem.replace(/^.*?_(?=[^_]+$)/, '') || `파일 ${i + 1}`;
+      b.title = it.stem;
+      b.className = i === subsTab ? 'on' : '';
+      b.onclick = () => { subsTab = i; renderSubs(); };
+      tabs.appendChild(b);
+    });
+  }
+  const it = subsData[subsTab];
+  const ol = $('subsList');
+  ol.innerHTML = '';
+  if (!it.cues.length) {
+    const li = document.createElement('li');
+    li.textContent = '알아들은 말이 없어요. 말하는 언어를 확인해 주세요.';
+    ol.appendChild(li);
+  }
+  it.cues.forEach((c) => {
+    const li = document.createElement('li');
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = `${fmt(c.s)} → ${fmt(c.e)}`;
+    t.title = '눌러서 이 자리 듣기';
+    t.onclick = () => { if (ws) { ws.setTime(c.at); ws.play(); } };
+    const ta = document.createElement('textarea');
+    ta.value = c.t;
+    ta.rows = 1;
+    ta.oninput = () => { c.t = ta.value; };
+    li.append(t, ta);
+    ol.appendChild(li);
+  });
+  $('subsResult').classList.remove('hidden');
+}
+function toSrt(cues) {
+  return cues.filter((c) => c.t.trim()).map((c, i) => `${i + 1}\n${srtTime(c.s)} --> ${srtTime(c.e)}\n${c.t.trim()}\n`).join('\n');
+}
+async function runSubs() {
+  if (!media || subsBusy || exporting) return;
+  if (!media.hasAudio) { subsStatus('이 파일에는 소리가 없어서 자막을 만들 수 없어요.', true); return; }
+  subsBusy = true;
+  $('btnSubs').disabled = true;
+  $('btnExport').disabled = true;
+  subsStatus('준비 중…');
+  try {
+    const r = await koe.subs.make(currentJob(), $('subsLang').value, (t) => subsStatus(t));
+    subsData = r.items;
+    subsTab = 0;
+    renderSubs();
+    const n = r.items.reduce((t, it) => t + it.cues.length, 0);
+    subsStatus(`자막 ${n}줄을 만들었어요. 틀린 글자는 바로 고칠 수 있어요. 시간을 누르면 그 자리를 들려줘요.`);
+    $('subsLeft').textContent = `오늘 남은 자막 시간 ${Math.floor(r.leftSec / 60)}분`;
+  } catch (e) {
+    if (e && e.code === 'login') { $('subsConsent').classList.remove('hidden'); $('btnSubsYes').textContent = '구글로 로그인'; }
+    subsStatus((e && e.message) || '자막을 만들지 못했어요.', true);
+  } finally {
+    subsBusy = false;
+    $('btnSubs').disabled = false;
+    $('btnExport').disabled = false;
+  }
+}
+function setupSubs() {
+  if (!IS_WEB || !koe.subs) return;
+  koe.subs.prepare();
+  koe.subs.onUser((u) => { subsUser = u; renderSubsUser(); });
+  $('btnSubs').addEventListener('click', () => {
+    if (!media) return;
+    let agreed = false;
+    try { agreed = localStorage.getItem(SUBS_OK_KEY) === '1'; } catch (_) {}
+    if (!agreed || !subsUser) {
+      $('btnSubsYes').textContent = agreed ? '구글로 로그인' : (subsUser ? '동의하고 시작' : '동의하고 구글로 로그인');
+      $('subsConsent').classList.remove('hidden');
+      return;
+    }
+    runSubs();
+  });
+  $('btnSubsNo').addEventListener('click', () => $('subsConsent').classList.add('hidden'));
+  $('btnSubsYes').addEventListener('click', () => {
+    try { localStorage.setItem(SUBS_OK_KEY, '1'); } catch (_) {}
+    // 로그인 창은 누른 순간 바로 열어야 휴대폰이 막지 않는다
+    const go = subsUser ? Promise.resolve() : koe.subs.signIn();
+    go.then(() => { $('subsConsent').classList.add('hidden'); runSubs(); })
+      .catch((e) => {
+        const c = String((e && e.code) || '');
+        subsStatus(
+          /popup-closed|cancelled-popup/.test(c) ? '로그인을 마치지 않았어요. 다시 눌러 주세요.'
+          : /unauthorized-domain/.test(c) ? '이 주소에서는 아직 로그인할 수 없어요. (운영자 설정 필요)'
+          : /popup-blocked/.test(c) ? '로그인 창이 막혔어요. 한 번 더 눌러 주세요.'
+          : (e && e.message) || '로그인하지 못했어요.', true);
+      });
+  });
+  $('btnSrt').addEventListener('click', () => {
+    if (!subsData) return;
+    const it = subsData[subsTab];
+    const blob = new Blob(['\ufeff' + toSrt(it.cues)], { type: 'application/x-subrip' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${it.stem}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  });
+  $('btnSubsCopy').addEventListener('click', async () => {
+    if (!subsData) return;
+    const text = subsData[subsTab].cues.map((c) => c.t.trim()).filter(Boolean).join('\n');
+    try { await navigator.clipboard.writeText(text); toast('자막 글자를 복사했어요'); } catch (_) { toast('복사하지 못했어요'); }
+  });
+}
+
 function setupWebLook() {
   if (!IS_WEB) return;
   document.body.classList.add('web');
@@ -980,6 +1132,7 @@ function setupWebLook() {
 
 async function init() {
   setupWebLook();
+  setupSubs();
   settings = await koe.getSettings();
   setupWave();
   bind();
@@ -998,4 +1151,6 @@ async function init() {
 init();
 
 // 시험용: 화면 점검 때만 쓴다
+window.__job = () => currentJob();
+window.__showSubs = (r) => { subsData = r.items; subsTab = 0; renderSubs(); $('subsLeft').textContent = `오늘 남은 자막 시간 ${Math.floor(r.leftSec / 60)}분`; };
 window.__koeTest = { openFile, addSegment, markIn, markOut, setActive, segs: () => segs, ws: () => ws, placeKnob };

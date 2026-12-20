@@ -492,3 +492,29 @@ body.touch .topbar { -webkit-app-region: no-drag; }
 .pc-addr { font-weight: 700; color: #ff8a3d; margin-right: 4px; }
 #progressLong { margin-top: 8px; white-space: pre-line; }
 #progressLong.hidden { display: none; }
+
+/* 자막 */
+.subs { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+body.web .subs.web-only { display: block; }
+.subs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.subs h3 { margin: 0; font-size: 15px; }
+.subs-user { font-size: 12px; color: var(--muted); }
+.subs-user a { color: var(--muted); margin-left: 6px; }
+.subs-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.subs-row select { flex: 0 0 auto; }
+.subs-consent { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 138, 61, .10); border: 1px solid rgba(255, 138, 61, .35); font-size: 14px; line-height: 1.55; }
+.subs-consent p { margin: 0; }
+.subs-consent.hidden, .subs-status.hidden, .subs-result.hidden { display: none; }
+.subs-status { margin-top: 10px; font-size: 14px; color: var(--muted); white-space: pre-line; }
+.subs-status.err { color: #ff8a8a; }
+.subs-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.subs-tabs button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.subs-tabs button.on { background: #ff8a3d; color: #1a1206; border-color: #ff8a3d; font-weight: 700; }
+.subs-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.subs-list li { display: grid; grid-template-columns: 132px 1fr; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); align-items: start; }
+.subs-list li:last-child { border-bottom: 0; }
+.subs-list .t { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); cursor: pointer; padding-top: 6px; }
+.subs-list .t:hover { color: #ff8a3d; }
+.subs-list textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 34px; font: inherit; font-size: 14px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 6px; padding: 5px 6px; }
+.subs-list textarea:focus { border-color: var(--line); outline: none; background: rgba(255,255,255,.03); }
+@media (max-width: 720px) { .subs-list li { grid-template-columns: 1fr; gap: 2px; } .subs-list .t { padding-top: 0; } }
